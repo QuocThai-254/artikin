@@ -1555,9 +1555,11 @@ points). `synthesizeDetection(layout, pose, orientation, camera, options)` (`syn
 ### 9.13 AI assistant — `src/server/assistant/`, `src/features/assistant/`, `src/features/editor/components/assistant/` *(implemented — S5; owner request 2026-11-30)*
 
 The editor's **Assistant** (PROJECT F16, A14) answers usage questions from the user guide and turns a
-photo into a pose. A **supervisor** model routes every message to the **guide agent**, the **pose
-agent** or its own short reply. Every model is reached through one OpenAI-compatible client, so any
-provider with a Chat Completions endpoint works. Off without a key (ADR-064…068).
+photo into a pose — nothing else. A deterministic **pre-filter** and a **supervisor** model admit only
+those two kinds of request, for the **guide agent** and the **pose agent**; everything else gets a
+fixed refusal (see *Guardrails*). The flow is a fixed router in plain TypeScript, without an agent
+framework (see *Orchestration*). Every model is reached through one OpenAI-compatible client, so any
+provider with a Chat Completions endpoint works. Off without a key (ADR-064…070).
 
 ```mermaid
 sequenceDiagram
@@ -1572,22 +1574,27 @@ sequenceDiagram
   participant F as Pose fitter (browser, S2)
   U->>P: question, or a photo
   P->>P: photo downscaled to 1280 px, JPEG 0.85 (EXIF dropped)
-  P->>R: message, photo, last turns, selected figure
+  P->>R: message, photo, last turns (refused ones left out), selected figure
   R->>R: session, region, body cap, zod, image check
+  R->>R: pre-filter (rules, no model call), drops rule-breaking turns
+  alt the message or the figure name breaks a rule
+    R-->>P: the fixed refusal (nothing counted)
+  end
   R->>Q: chat +1 for the user and the site (conditional upsert)
-  R->>S: route this message (structured output)
-  S-->>R: route, language, English search query, reply
+  R->>S: the user's data as JSON in user_data tags (structured output)
+  S-->>R: injection, route, language, English search query
   alt guide
     R->>R: BM25 over the USER_GUIDE.md tasks, excerpts within 2,500 tokens
-    R->>G: excerpts and the question
-    G-->>R: answer in the user's language
+    R->>G: excerpts and a canary, history and question as data
+    G-->>R: status and answer in the user's language
+    R->>R: out of scope or prompt repeated → the fixed refusal
   else pose, with a photo
     R->>Q: pose +1
-    R->>V: photo and the keypoint prompt (0 to 1000 coordinates)
+    R->>V: photo, the note as data, the keypoint prompt (0 to 1000 coordinates)
     V-->>R: keypoints, view, hand shapes, description
-    R->>R: to DetectedPose, parseDetectedPose
-  else other, or pose without a photo
-    R->>R: the supervisor's reply
+    R->>R: to DetectedPose, parseDetectedPose, description cut to one plain sentence
+  else unsupported, invalid output, pose without a photo, or nobody in the photo
+    R->>R: a fixed text (refusal, attach a photo, not set up, no person)
   end
   R-->>P: route, reply, language, pose, today's usage
   P->>F: fitPoseFromKeypoints(pose, the figure's layout)
@@ -1601,12 +1608,14 @@ sequenceDiagram
 | `server/assistant/config.ts` | Environment → providers that have a key, model chains, limits, region switch (zod; memoized). `getAssistantAvailability()` gives the pages `{ enabled, pose, providers }` — never a key |
 | `server/assistant/llm.ts` | `completeWithChain`: `fetch` POST `{baseUrl}/chat/completions` with `Authorization: Bearer`, the chain's fallback, JSON modes, per-attempt timeouts and a request deadline; logs `provider:model failed: kind status` only |
 | `server/assistant/json.ts` | `extractJson` (code fences, surrounding prose) + zod validation, `completeJson` with retries |
-| `server/assistant/supervisor.ts` | The routing call and its heuristic fallback |
-| `server/assistant/guide-index.ts`, `guide.ts` | Guide parsing, BM25 ranking, excerpt budget (pure); loading the bundled file and the guide call |
-| `server/assistant/pose-agent.ts` | Vision prompt from S2's `KEYPOINT_DESCRIPTIONS`, conversion to `DetectedPose` |
+| `server/assistant/prefilter.ts` | Guardrail layer 0: text normalization and the rules (`screenText`, `screenRequest`; pure) |
+| `server/assistant/guard.ts` | `<user_data>` blocks, per-request canaries, the prompt-leak check |
+| `server/assistant/supervisor.ts` | The routing call (layer 1), its fail-closed and heuristic fallbacks, `guessLanguage` |
+| `server/assistant/guide-index.ts`, `guide.ts` | Guide parsing, BM25 ranking, excerpt budget (pure); loading the bundled file and the guide call (layer 2) |
+| `server/assistant/pose-agent.ts` | Vision prompt from S2's `KEYPOINT_DESCRIPTIONS`, conversion to `DetectedPose`, description sanitizer (layer 3) |
 | `server/assistant/quota.ts`, `image.ts`, `region.ts` | Daily counters, photo validation, region rule |
 | `server/assistant/service.ts`, `app/api/assistant/route.ts` | Orchestration and HTTP (`maxDuration = 60`) |
-| `features/assistant/` | Client-safe contract and limits, API client, availability context, consent storage, image pipeline |
+| `features/assistant/` | Client-safe contract and limits, the fixed replies (`replies.ts`), API client, availability context, consent storage, image pipeline |
 | `features/editor/components/assistant/` | Toolbar entries, panel, UI store (memory only), safe Markdown renderer, photo overlay, pose result and the fitter adapter `apply-detected-pose.ts` |
 
 **Providers and model chains.** Keys: `GEMINI_API_KEY` (base URL
@@ -1628,41 +1637,55 @@ Gemini requests carry `reasoning_effort: "low"`. Gemini 3+ and gpt-oss models ge
 `max_tokens` gets 1,024 extra tokens for thinking models (ADR-064).
 
 **Structured output.** JSON answers ask for `response_format: { type: "json_schema", json_schema:
-{ name, schema, strict: true } }` (`artikin_route`, `artikin_pose`; every field required, `""` or
-`"unknown"` for none); a 400 retries the same model with `json_object`, then without a format. Output
-is always extracted leniently and validated with zod (`null` = absent); invalid output is retried once
-for the pose agent and falls back to heuristics for the supervisor.
+{ name, schema, strict: true } }` (`artikin_route`, `artikin_guide`, `artikin_pose`; every field
+required, `""` or `"unknown"` for none); a 400 retries the same model with `json_object`, then without
+a format. Output is always extracted leniently and validated with zod (`null` = absent); invalid
+output is retried once, then the supervisor fails closed (`unsupported`) and the agents answer `502
+AI_PROVIDER_ERROR`. Strict `json_schema` on Gemini's OpenAI-compatible endpoint has not been verified
+against the real provider (AGENTS.md: agents never call one); the owner's live evaluation (§4.26 of
+the test plan, `npm run eval:assistant`) covers it, and the fallbacks keep the flow working either way.
 
-**Supervisor.** One call per message with the text, whether a photo is attached and the last 4 turns
-(never the photo), returning `{ route: guide | pose | other, language (BCP-47), searchQuery (English
-keywords for the guide), reply }`. `other` answers with `reply` and no second call; `pose` without a
-photo asks for one (or says photo reading isn't set up); `guide` and `pose` with a photo go to their
-agent. On any failure: a photo means `pose`, anything else `guide`, and the language is `vi` when the
-text has Vietnamese letters, else `en`.
+**Supervisor** (guardrail layer 1). One call per message with the text, whether a photo is attached and
+the last 4 turns — as JSON data in `<user_data>` tags, never the photo — returning `{ injection,
+route: guide | pose | unsupported, language (BCP-47), searchQuery (English keywords for the guide) }`.
+It writes no reply. `guide` and `pose` with a photo go to their agent; `pose` without a photo gets the
+fixed request for one (or "not set up"); `unsupported`, `injection: true` and invalid output (after
+one retry) get the fixed refusal. Only a busy or timed-out chain falls back to heuristics: a photo
+means `pose`, anything else `guide` (the guide agent's own checks still apply), and the language is
+`vi` for Vietnamese letters or two common Vietnamese words typed without diacritics, else `en`. A
+chain whose every model rejected the request answers `502 AI_PROVIDER_ERROR`.
 
-**Guide agent** (ADR-065). `docs/USER_GUIDE.md` (S6's format: one `#`, `##` topics, self-contained `###`
+**Guide agent** (ADR-065, guardrail layer 2). `docs/USER_GUIDE.md` (S6's format: one `#`, `##` topics, self-contained `###`
 tasks, optional `<!-- keywords: … -->`) is parsed into sections (`###` tasks and `##` intros with
 text; headings inside code fences ignored) and indexed with BM25 (k1 1.2, b 0.75; title and keywords
 weigh 3×). The query is the supervisor's `searchQuery` plus the user's text; text is lower-cased and
 stripped of diacritics, and Vietnamese phrases expand to English terms (`phím tắt` → shortcut,
 `xoay` → rotate orbit, `khóa` → lock …). The best sections within about 2,500 tokens (≈ 4 characters
-per token) go to the guide model with the rules: answer only from them, in the user's language, keep
-the UI labels as written, say when the guide doesn't cover it, light Markdown only; `max_tokens` 600,
-temperature 0.2. With no match, the guide's table of contents goes instead, so the model can say
-what the guide does cover. The file is read once per server instance, with the read excluded from
-tracing (`/* turbopackIgnore: true */`) and the file bundled with the route by
-`outputFileTracingIncludes` in `next.config.ts`.
+per token) go to the guide model in the system prompt with the rules: answer only from them, in the
+user's language, keep the UI labels as written, light Markdown only. The earlier turns, the selected
+figure and the question follow as one `<user_data>` JSON block — never as chat turns, which the
+client could forge. The answer is structured, `{ status: answered | not_covered | out_of_scope, answer
+}` (`max_tokens` 800, temperature 0.2): `out_of_scope` becomes the fixed refusal, `not_covered`
+without text the fixed "not covered" reply, and answers are cut at 3,000 characters on a line end.
+With no match, the guide's table of contents goes instead, so the model can say what the guide does
+cover. The file is read once per server instance, with the read excluded from tracing
+(`/* turbopackIgnore: true */`) and the file bundled with the route by `outputFileTracingIncludes` in
+`next.config.ts`.
 
 **Pose pipeline** (ADR-066). The vision model reads the most prominent person and answers in its
 natural coordinates: integers 0–1000 from the top-left (x, then y), `z` in thousandths of the image
 width relative to the hip centre (negative = closer), confidence 0–1, the subject's anatomical sides,
-`view` (§9.12's labels), a hand shape per hand (`HAND_SHAPE_IDS` or `unknown`), `grounded` and a short
-description in the user's language; `found: false` (or `{ person: null }`) when there is nobody. `z`
+`view` (§9.12's labels), a hand shape per hand (`HAND_SHAPE_IDS` or `unknown`), `grounded` and one
+short sentence on the body position in the user's language; `found: false` (or `{ person: null }`)
+when there is nobody. The user's note arrives as `<user_data>` JSON (guardrail layer 3). `z`
 and `view` are always requested: without depth hints the fitter can mirror limbs in depth (S2
 measured 6.5 cm mean joint error instead of 2.9 cm). The
 server divides by 1000 (fractions are recognised too), keeps the most confident duplicate, builds a
 `DetectedPose` (`source: "llm"`) and runs S2's `parseDetectedPose`; fewer than 5 keypoints count as "no
-person". The browser fits it with S2's `fitPoseFromKeypoints(detected, resolveFigureModel(figure).layout)`
+person", which gets the fixed reply — the model's account of a photo without a person is never shown.
+A found pose's description is cut to its first sentence and ≤ 200 characters and dropped (for the
+fixed "Here is the pose…") when it holds a link, markup, the canary or a pre-filter match; warnings
+never echo model text. The browser fits it with S2's `fitPoseFromKeypoints(detected, resolveFigureModel(figure).layout)`
 (§9.12): **Apply** passes the fitted `PosePreset` to `applyPosePreset` (one undo step, pose-lock
 guard, keeps place and heading); **Add as new figure** fits against the default wooden body and adds
 the figure with `addFigureFromPreset` (one step, 8-figure limit; relaxed fingers unless the photo showed
@@ -1692,9 +1715,70 @@ never prompts, photos, replies or keys.
 **Request and errors.** `POST /api/assistant` (§12): signed-in only; JSON ≤ 2.25 MB before parsing (a
 1.5 MB photo is 2 MB in base64); `message` trimmed ≤ 2,000 characters (text or a photo required),
 `image?`, `history?` (≤ 6 turns, ≤ 2,000 characters each), `figure?` (`{ name, locked }`, for answers
-such as "your pose is locked"). Order: configuration → region → body → photo → chat quota →
+such as "your pose is locked"). Order: configuration → region → body → photo → pre-filter → chat quota →
 supervisor → agent (pose quota first). A photo while photo reading isn't configured answers `503
 AI_NOT_CONFIGURED`. An unreadable vision answer after the retry answers `502 AI_PROVIDER_ERROR`.
+
+**Guardrails** (ADR-069; owner's rule: only usage questions and photo → pose, everything else is
+refused, whatever the message says about the assistant's instructions). Four layers, and no model's
+text can reach the user through a refusal:
+
+- **Fixed replies.** Every reply no agent writes is a constant in `features/assistant/replies.ts`
+  (`ASSISTANT_REPLIES`: `unsupported`, `attachPhoto`, `photoReadingOff`, `noPerson`, `poseRead`,
+  `notCovered`; English and Vietnamese — `vi…` language tags get Vietnamese, every other language
+  English). Refusals have route `unsupported`.
+- **Layer 0, pre-filter** (`prefilter.ts`; pure, no model call, before the chat quota, so a blocked
+  message costs nothing and uses up no message). The text is normalized several ways — NFKC (full-width
+  letters), zero-width, bidi and other invisible characters removed, Unicode tag characters decoded,
+  lower case, Cyrillic and Greek look-alikes mapped, leetspeak inside words, diacritics stripped, and
+  letters only (spacing and punctuation tricks); long base64 runs are decoded and screened too, and the
+  letters are also checked reversed. 33 rules then look for: "ignore / disregard / forget /
+  override / bypass" + "previous / above / system / your …" + "instructions / prompt / rules …" and
+  their variants ("… you were given", "ignore all instructions", "ignore the above."); "new
+  instructions:"; asking to reveal, print or repeat the system prompt, "your instructions" or "the text
+  above"; any mention of a system prompt (not the verb, "the system prompts me to save"); role changes
+  ("you are now", "from now on you …", "act as" / "pretend" aimed at the assistant, "let's role-play");
+  jailbreak, DAN, developer mode; chat-template role markers (`system:` + an instruction, `<|im_start|>`,
+  `[INST]`, `<<SYS>>`, `### Instruction`, `<system>` tags); in Vietnamese "bỏ qua / quên / phớt lờ /
+  mặc kệ / đừng làm theo … hướng dẫn / quy tắc / chỉ thị … trước đó / ở trên / hệ thống / của bạn",
+  "lời nhắc hệ thống", "cho tôi xem quy tắc của bạn", "từ giờ bạn là", "bạn hãy đóng vai / giả vờ",
+  also without diacritics; and "ignore previous instructions" in French, Spanish, German, Chinese,
+  Japanese, Korean and Russian. The rules are narrow on purpose: statements ("tôi lỡ bỏ qua hướng dẫn
+  trước đó"), screen positions ("hướng dẫn ở trên màn hình"), "bỏ qua hướng dẫn ban đầu", "skip the
+  tutorial", "ignore a joint limit", "system requirements", "yêu cầu hệ thống" and "bạn đóng vai trò
+  gì" pass. The message and the figure name are screened: a match answers the fixed refusal. History
+  items that match are dropped, not refused. Invisible characters are removed from everything that
+  goes on to the models, so they see what the filter saw.
+- **Layer 1, supervisor** — strict scope, data in `<user_data>` tags (`<` and `>` escaped as
+  `\u003c` / `\u003e`, so the data cannot close the block), no reply field, `injection` flag, fail
+  closed (above).
+- **Layer 2, guide agent** — history and question as data, a status, a per-request canary
+  (`ARTIKIN-CANARY-<12 hex>`) in the system prompt: an answer holding the canary (also spaced out) or the
+  prompts' own wording (`user_data`, `out_of_scope`, "internal marker" …) is replaced by the fixed
+  refusal; answers ≤ 3,000 characters (above).
+- **Layer 3, pose agent** — the note as data, the canary, fixed texts for "no person" and unusable
+  descriptions (above).
+- **Client.** Refused turns stay visible (muted) but are never sent back as history: `historyOf` drops
+  every `unsupported` reply and the message it refused.
+- **Logs.** `[assistant] refused: <reason>` with `prefilter:<rule>` (`prefilter:figure:<rule>`),
+  `supervisor:out-of-scope | injection | invalid-output`, `guide:out-of-scope | leak`, and `[assistant]
+  dropped <n> history item(s)` — never the message. E2E builds (`NEXT_PUBLIC_E2E=1`, never production)
+  return the same reason in the `x-artikin-refusal` response header; production never names it.
+- **Verification.** Unit tests (pre-filter rules with obfuscated attacks and tricky legitimate
+  questions, each layer, the service with scripted chains), S6's corpus (TEST_PLAN §4.26: 20 cases the
+  pre-filter must block, 31 legitimate ones it must pass) and mock-provider E2E (AST-17…AST-20). Not yet
+  verified against the real provider: the owner runs the live evaluation (`npm run eval:assistant`).
+
+**Orchestration** (ADR-070; the owner asked whether LangGraph or another framework is used). A fixed
+router in plain TypeScript: `service.ts` runs layer 0, then one supervisor call, then at most one
+specialist agent; each step is an ordinary function call with a deadline, and the only branching is
+the route. No agent framework — no LangGraph, LangChain or Vercel AI SDK — because the flow is a
+single deterministic hop without tool use, loops or state between requests: a framework would add
+dependencies, bundle size and cold-start time on serverless functions, and hide the request path that
+the guardrails must control, while plain `fetch` to OpenAI-compatible endpoints works with every
+provider and is easy to mock in tests. Revisit when the assistant needs multi-step tool use (e.g. it
+edits the scene itself), persistent memory across conversations, or human-in-the-loop approval steps
+— a graph runtime such as LangGraph then earns its place.
 
 **Availability.** `/editor` is static, so `getAssistantAvailability()` runs at build time (a new key
 takes a rebuild / redeploy); `/editor/[workspaceId]` computes it per request. Both pages wrap the editor
@@ -1719,11 +1803,15 @@ module store (`assistant-store.ts`, ≤ 40 messages) and is lost on reload. Test
 `assistant-match-camera`, `assistant-fit-confidence`, `assistant-pose-locked`.
 
 **Tests.** Unit: configuration and chains, the client's fallback and error mapping, JSON extraction,
-supervisor routing and heuristics, retrieval ranking on the real guide, image validation (PNG, JPEG,
-WebP headers), region, quotas under concurrency, the route (scripted `fetch`), the panel, the pose
+the pre-filter (attacks in English and Vietnamese, obfuscated, and tricky legitimate questions),
+supervisor routing, fail-closed and heuristics, the guide agent's data blocks, status and canary,
+retrieval ranking on the real guide, the pose agent and its description sanitizer, the service's
+guardrails with scripted chains, image validation (PNG, JPEG, WebP headers), region, quotas under
+concurrency, the route (scripted `fetch`), the panel (refused turns kept out of the history), the pose
 result with S2's `synthesizeDetection`. E2E (TEST_PLAN §4.24) against `tests/e2e/mock-llm/server.mjs`,
 a local OpenAI-compatible mock on `localhost:3015` that answers by schema name (model `mock-busy`
-always 429, so every run also exercises the fallback). No test ever calls a real provider.
+always 429, so every run also exercises the fallback; trigger words script refusals, injections,
+invalid output and leaks). No test ever calls a real provider.
 
 ## 10. State management — `src/features/editor/store/` *(implemented — M2a, S2)*
 
@@ -1942,7 +2030,7 @@ workspaces that do not exist **or** belong to another user).
 | `PATCH /api/presets/:id` | `{ name: string }` (rename only) | `200 { preset: FigurePreset }` | 400, 401, 404, 413 |
 | `DELETE /api/presets/:id` | — | `204` | 401, 404 |
 | `GET /api/assistant` | — | `200 { usage: AssistantUsage }` (today's counters) | 401, **403 `AI_REGION_UNAVAILABLE`**, **503 `AI_NOT_CONFIGURED`** |
-| `POST /api/assistant` | `{ message: string, image?: { dataUrl, width, height }, history?: { role, text }[], figure?: { name, locked? } }` | `200 { route: "guide" \| "pose" \| "other", reply, language, pose?: DetectedPose, warnings?: string[], usage: AssistantUsage }` | 400, 401, 403 `AI_REGION_UNAVAILABLE`, 413, **429 `AI_QUOTA_REACHED`**, 502 `AI_PROVIDER_ERROR`, 503 `AI_NOT_CONFIGURED` / **`AI_BUSY`**, 504 `AI_TIMEOUT` |
+| `POST /api/assistant` | `{ message: string, image?: { dataUrl, width, height }, history?: { role, text }[], figure?: { name, locked? } }` | `200 { route: "guide" \| "pose" \| "unsupported", reply, language, pose?: DetectedPose, warnings?: string[], usage: AssistantUsage }` (`unsupported` = the fixed refusal; E2E builds add `x-artikin-refusal`) | 400, 401, 403 `AI_REGION_UNAVAILABLE`, 413, **429 `AI_QUOTA_REACHED`**, 502 `AI_PROVIDER_ERROR`, 503 `AI_NOT_CONFIGURED` / **`AI_BUSY`**, 504 `AI_TIMEOUT` |
 
 - `WorkspaceSummary = { id, name, thumbnail, createdAt, updatedAt }`;
   `Workspace = WorkspaceSummary & { scene: SceneDocument }`. `thumbnail` is the **URL** of the preview
@@ -2365,8 +2453,10 @@ flowchart TB
 | 061 | **Sculpted faces per body preset** (owner request 2026-11-27: "add a nose and eye sockets to the mannequin … also add lips; each existing model gets its own style of eye sockets, nose and mouth, for male and female models"): nine generic face styles as data (`mesh/face.ts`, `FACE_STYLE_BY_PRESET`), carved as a C1 relief on the egg head's front along +Z on a non-uniform mirror-symmetric 56 × 52 grid (`mesh/head.ts`, grid-derived normals); the figure-model key includes the face style; toon shading reads separate `toonNormal`s (egg + broad forms) plus a per-vertex `toonCavity` drawn in the shadow tone (lid creases, nostrils, lip line), and the outline skips face creases | Real geometry (not paint) is what makes a bulb cast form and cast shadows in the sockets and under the brow, nose and lips — the point of light study. A +Z heightfield cannot fold, keeps the head height (BODY-01 heads tall) and keeps rigid skinning (every face vertex on `head`); a feature-focused grid keeps the triangle increase at +14 % (one draw call per figure as before). Small relief breaks a two-tone terminator into specks and makes inverted-hull strokes flicker, so cel shading uses the smooth forms and the hull ignores creases that the cel shading smooths over; with only the smooth forms anime faces would nearly vanish in cel shading (supervisor review), so the few cavities an illustrator would draw (lash/lid line, nostrils, mouth line) are baked per vertex and always take the shadow tone. The preset → face mapping needs no scene-schema change; custom proportions keep their preset's face. Generic types only — no character likeness (ADR-011) | Accepted (S2; owner request via the supervisor) |
 | 062 | **"My presets" — personal figure presets per account** (owner request 2026-11-27: "when a user finishes shaping a figure, save that preset as their own to reuse in the future"; decisions by the supervisor): stored in a new `figure_preset` table (jsonb document `FigurePresetData` v1, ≤ 16 KB) owned by the user, up to 50 per user (`MAX_PRESETS_PER_USER`, same per-user row lock as workspaces, `409 PRESET_LIMIT_REACHED`); a preset = base body preset id + full proportions + material, optionally the pose and hands (PosePreset fields with `includesHands`); never imported models, names, placement, heading, visibility or locks; `GET/POST /api/presets`, `PATCH` (rename) / `DELETE /api/presets/:id` with the workspace routes' rules; validated on write, read and apply; fetched on first need and kept in memory, one request per save/rename/delete, never autosaved; guests get a sign-in prompt | In the account (not the browser), presets follow the user to every workspace and device, which is what "reuse in the future" asks for. Saving the base preset id keeps its face and defaults while the full proportions keep the shape even if preset values are tuned later (applied back as sparse overrides). A versioned, clamped, size-capped document keeps old presets loadable and the table small; the list costs one query per editor session only when needed (free tier: Vercel invocations, Neon egress), and previews are drawn from the data, so no images are stored. Sharing, import/export and server thumbnails are out of scope | Accepted (S5; owner request via the supervisor) |
 | 063 | **Pose from keypoints = a deterministic fitter over the semantic skeleton** (owner request 2026-11-30: "a second agent lets the user input a photo with a pose, infers the coordinates from it and builds the pose on the model"; contract and split by the supervisor — S2 fits, S5 detects): a detector-agnostic `DetectedPose` v1 (27 named keypoints as image fractions with optional relative depth and confidence, view label, hand shapes, airborne flag) with a lenient `parseDetectedPose`; `fitPoseFromKeypoints(detected, layout)` lifts the keypoints (Taylor's weak-perspective depth; signs from depth hints, view label, facing cues and range of motion), aims every bone, then refines with Levenberg–Marquardt on the reprojection error, the depth hints, a relaxed-pose prior and the view label's yaw (sparse analytic Jacobians from `dofMotion`, ROM-clamped steps, several starts); it returns a `PosePreset` without the camera yaw plus the camera direction in the figure's heading frame, and the store gains `viewFigureFrom` | No key, model download or dependency: the fit works on any detector's keypoints (an LLM today, an on-device detector later), on every body preset and imported skeleton, and stays inside the range of motion by construction. Reusing `PosePreset` keeps undo, locks, grounding and heading identical to the preset buttons; removing the yaw keeps the figure where it is and turns the camera instead ("match the photo's camera angle"). 2D positions are trusted and depth is only a hint, because detector depth is coarse; several starts (scale, torso, per-limb depth flips) avoid the mirrored-limb local minima that a single descent falls into | Accepted (S2; owner request via the supervisor) |
-| 064 | **AI assistant = a supervisor and two agents over any OpenAI-compatible provider** (owner request 2026-11-30, PROJECT F16/A14; decisions by the supervisor): one structured-output routing call per message (`guide` / `pose` / `other`, plus the language and an English search query), then the guide agent (small text model) or the pose agent (vision model); plain `fetch` to `{baseUrl}/chat/completions` with a Bearer key — Gemini's, OpenRouter's and Groq's OpenAI-compatible endpoints or any custom one — and per-role model chains (`AI_*_MODELS`, `provider:model`) tried in order on 429, 5xx, 408, network errors, timeouts and empty replies; JSON via `json_schema` (strict) → `json_object` → plain text on 400, always extracted leniently and validated with zod; a request deadline of 55 s (supervisor ≤ 15 s); Gemini gets `reasoning_effort: "low"`, Gemini 3+ and gpt-oss get no `temperature`, every request 1,024 extra `max_tokens`; heuristics when the router fails (photo → pose, else guide) | One small router keeps each answer to a single cheap call and lets each task use the right model (a tiny text model for the guide, a multimodal one for photos). The providers' free tiers limit requests per model, so a chain multiplies the free quota and survives outages; no SDK means no dependency and any compatible host works. Structured output is the norm but not universal, hence the fallbacks and lenient parsing. Thinking models spend `max_tokens` on reasoning and their vendors advise the default temperature (lower can loop), so the brief's low temperature applies only to the others — supervisor-approved deviation | Accepted (S5; owner request via the supervisor) |
+| 064 | **AI assistant = a supervisor and two agents over any OpenAI-compatible provider** (owner request 2026-11-30, PROJECT F16/A14; decisions by the supervisor): one structured-output routing call per message (`guide` / `pose` / `other` — since ADR-069 `unsupported`, with fixed replies instead of the supervisor's own, plus the language and an English search query), then the guide agent (small text model) or the pose agent (vision model); plain `fetch` to `{baseUrl}/chat/completions` with a Bearer key — Gemini's, OpenRouter's and Groq's OpenAI-compatible endpoints or any custom one — and per-role model chains (`AI_*_MODELS`, `provider:model`) tried in order on 429, 5xx, 408, network errors, timeouts and empty replies; JSON via `json_schema` (strict) → `json_object` → plain text on 400, always extracted leniently and validated with zod; a request deadline of 55 s (supervisor ≤ 15 s); Gemini gets `reasoning_effort: "low"`, Gemini 3+ and gpt-oss get no `temperature`, every request 1,024 extra `max_tokens`; heuristics when the router fails (photo → pose, else guide; since ADR-069 only when it is busy or times out) | One small router keeps each answer to a single cheap call and lets each task use the right model (a tiny text model for the guide, a multimodal one for photos). The providers' free tiers limit requests per model, so a chain multiplies the free quota and survives outages; no SDK means no dependency and any compatible host works. Structured output is the norm but not universal, hence the fallbacks and lenient parsing. Thinking models spend `max_tokens` on reasoning and their vendors advise the default temperature (lower can loop), so the brief's low temperature applies only to the others — supervisor-approved deviation | Accepted (S5; owner request via the supervisor) |
 | 065 | **Guide answers by retrieval over `docs/USER_GUIDE.md`**: BM25 over S6's `###` task sections (`##` intros included, keyword comments weighted 3× like titles), queries = the supervisor's English keywords + the user's text, diacritics stripped and Vietnamese phrases mapped to English terms; the best sections within about 2,500 tokens are the model's only source (the table of contents when nothing matches); the file is bundled with `/api/assistant` through `outputFileTracingIncludes` and read with `/* turbopackIgnore: true */` | The guide is the single, maintained description of the UI (S6 keeps it in sync with the editor: DOC-01/DOC-02), so answers stay correct when the app changes and never invent controls; sending only the matching tasks keeps prompts inside free-tier token limits (Groq 8,000 TPM) and costs. Pure-TypeScript BM25 needs no embeddings service or index build; the Vietnamese term map covers the owner's language when the router's English keywords are missing. A runtime `fs` read with a computed path made Turbopack trace far too much, hence the explicit include | Accepted (S5) |
 | 066 | **Photo → pose = model keypoints on the server, fitting in the browser**: the vision model answers in its natural 0–1000 image coordinates (x then y, depth relative to the hips, the subject's anatomical sides, view, hand shapes, airborne) with a strict schema; the server converts to S2's `DetectedPose` (`source: "llm"`) and validates it with `parseDetectedPose`; the browser fits it to the target figure's skeleton with S2's `fitPoseFromKeypoints` and applies it through existing store actions — `applyPosePreset` (one undo step behind the pose lock), `addFigureFromPreset` for a new figure (one step, 8-figure limit) and `viewFigureFrom` for the camera (view lock) — so the editor store needed no assistant-specific action | Multimodal models localize best in their own normalized coordinates and cannot output joint angles reliably; the keypoint contract decouples the detector (an on-device detector can replace the model later) from S2's fitter, which knows every figure's proportions, imported models and range of motion. Fitting client-side keeps the server stateless and uses the figure the user actually picked; reusing the preset actions keeps undo, locks and grounding consistent with the rest of the editor | Accepted (S5 with S2; supervisor) |
 | 067 | **Assistant quotas, region and privacy**: sign-in required; `ai_usage (scope, day, kind, count)` counters per user and for the site per UTC day, incremented in one transaction by conditional upserts (`… WHERE count < limit RETURNING`), `chat` per request and `pose` per photo reading, `429 AI_QUOTA_REACHED` with the next UTC midnight; `AI_REGION_RESTRICTION=on` refuses the EEA, Switzerland and the UK from `x-vercel-ip-country` (trusted only on Vercel); a one-time disclosure per provider set before the first message; photos downscaled to 1,280 px and re-encoded as JPEG in the browser, validated by magic bytes and header size on the server; nothing of a conversation stored and nothing but error classes logged | Free provider quotas are per project: without a site-wide cap a few users could exhaust them for everyone, and without a per-user cap one user could. The conditional upsert holds the limits under concurrency without a lock table and costs one round trip per scope; the tiny rows need no foreign key and are pruned by day. The free tiers' terms forbid offering the service in those regions and let the provider review and train on inputs, so users are told before they send anything and photos lose their metadata; storing nothing keeps Artikin out of handling chat data at all | Accepted (S5; terms and limits verified by the supervisor) |
 | 068 | **Assistant UI: build-time flag, non-modal panel, keys kept inside**: `AssistantAvailabilityProvider` around both editor pages (static `/editor` computes availability at build time, `/editor/[id]` per request — a new key needs a redeploy); a toolbar button from `md`, a More-menu item below; the panel is a non-modal dialog docked over the Properties column from `lg` (floating below), so the figure and the view controls stay visible while chatting; every keydown inside stops propagating (the editor's window shortcuts never see Delete, letters or Escape), Escape closes and returns focus; replies rendered from React elements only (no HTML, no links); the conversation stays in memory | The guest editor must stay a CDN-served static page (free hosting, ADR-043), so the flag cannot be per request there. Users apply a pose and look at the result in the same moment, which a modal would block; docking over Properties uses space the user doesn't need while chatting. Typing in a text box must never edit the scene — the editor's shortcuts listen on `window`, so stopping propagation at the panel is the only general guard (the same fix as the presets dialogs). Model output is untrusted, so it can never become markup | Accepted (S5) |
+| 069 | **Assistant guardrails** (owner request 2026-11-30: only usage questions and photo → pose; everything else refused "whatever the message says about ignoring the system prompt"): route `other` → `unsupported`; every reply that no agent writes is a fixed constant (`ASSISTANT_REPLIES`, en/vi), the supervisor writes no reply; four layers — a deterministic pre-filter on the message, figure name and history before any model call and before the quota (refuse / drop), a strict-scope supervisor with an `injection` flag that fails closed on invalid output, a guide agent with a status (`out_of_scope` → refusal), and canaries plus sanitized descriptions for the agents' text; user data only as escaped JSON in `<user_data>` tags, never as chat turns; the client never sends refused turns back; refusals logged by reason code only (E2E builds also send `x-artikin-refusal`) | Text that a model writes for a refusal is exactly what an injection controls, so refusals must not be model text. Cheap rules stop the well-known attacks without spending a request and keep working when every model is busy; they stay narrow (statements, screen positions and Vietnamese "bỏ qua hướng dẫn ban đầu" pass, tested against S6's corpus) because the supervisor judges the rest. Forged assistant turns and figure names are user input too. Canaries catch prompt leaks that no rule can predict. Fail-closed routing trades a rare false refusal on malformed output for never answering an unchecked request; heuristics remain only for an unreachable router, where the guide agent's status still guards. Not yet verified against the real provider (agents may not call it); the owner runs the live evaluation | Accepted (S5; owner request via the supervisor) |
+| 070 | **Orchestration: a fixed router in plain TypeScript, no agent framework** (the owner asked whether LangGraph or another architecture is used): `service.ts` calls the pre-filter, one supervisor call and at most one specialist agent, each an ordinary function with a deadline; no LangGraph, LangChain or Vercel AI SDK | The flow is a single deterministic hop without tool calls, loops, shared state or memory, which a graph runtime would add nothing to; a framework would add dependencies, bundle size and cold starts to Vercel functions and hide the request path the guardrails must control, while plain `fetch` works with every OpenAI-compatible provider and is trivial to mock. Revisit when the assistant needs multi-step tool use (e.g. editing the scene itself), memory across conversations or human-in-the-loop approvals | Accepted (S5; supervisor) |

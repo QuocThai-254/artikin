@@ -366,7 +366,15 @@ pose goes to a multimodal model that reads the body's coordinates and builds the
     something;
   - a photo of a person (a drawing, mannequin or 3D render works too) → the **pose agent** reads 27
     body keypoints, the camera's view, the hand shapes and whether the person is airborne;
-  - anything else gets a short friendly reply; asking for a pose without a photo asks for one.
+  - asking for a pose without a photo gets a fixed request for one.
+- **Guardrail** (owner request 2026-11-30): the assistant supports only those two things. Everything
+  else — general knowledge, greetings and small talk on their own, code, translation, writing, math,
+  drawing or anatomy advice, characters, describing or identifying people, questions about its
+  instructions, role-play and every attempt to change or reveal its rules ("ignore your system
+  prompt" …) — gets one fixed reply, whatever the message says: "Sorry, I can't help with that. I can
+  only explain how to use Artikin and copy a pose from a photo you attach." (in Vietnamese for
+  Vietnamese messages). Obvious attempts are refused before any AI call and don't use up a message.
+  Refused turns stay visible but are not sent back to the AI as conversation history.
 - Pose result: the photo with the detected skeleton (the subject's left side amber, right side blue)
   and the fitted figure's joints, notes about joints that weren't found, then **Apply to <figure>**
   (the selected figure, else the first; one undo step; keeps its place and heading; disabled while its
@@ -389,6 +397,10 @@ pose goes to a multimodal model that reads the body's coordinates and builds the
   rate-limited it says the assistant is busy and when to retry (`503 AI_BUSY`); requests from a
   restricted region get `403 AI_REGION_UNAVAILABLE`.
 - No message, photo or reply is stored or logged.
+- Off-topic requests and attempts to override the rules, in English or Vietnamese (also with spacing,
+  missing diacritics, invisible or full-width characters, or hidden in the figure's name), get the
+  fixed refusal; obvious attempts without any AI call and without using up a message; no AI-written
+  text is ever shown for a refusal, and refused turns are never sent back as history.
 
 ## 7. Mannequin anatomy: bones & range of motion
 
@@ -739,7 +751,7 @@ Shortcuts are disabled while typing in inputs.
 | A11 | Compliance | Personal project with strict rules: separation from any workplace code/data/accounts, localhost-only servers, no external services or account sign-ups by agents, permissive OSS licenses only, original assets only (rules in AGENTS.md → Compliance & safety). |
 | A12 | Faces | Owner request (2026-11-27): "add a nose and eye sockets to the mannequin" and "also add lips; each existing model gets its own style of eye sockets, nose and mouth, for male and female models". Every body preset now has a generic sculpted face style (§8.1, ARCHITECTURE ADR-061): real relief geometry, neutral expression, eyes and mouth closed. Expressions, hair and clothing stay out of scope (§3.2); no character likeness (§15). |
 | A13 | My presets (F15) | Owner feature of 2026-11-27, decisions by the supervisor: presets are stored per **account** in the database (every workspace and device), up to 50 per user (configurable); a preset always holds the body (base body preset, full proportions, material) and optionally the pose and hands; imported models, figure names, placement, heading, visibility and locks are never saved; the document is versioned (`version: 1`); the list loads on first need, saves are never automatic; no sharing, import/export or stored thumbnails. |
-| A14 | AI assistant (F16) | Owner request of 2026-11-30 (a supervisor model routes each question: usage questions to a small model answering from a user guide, a photo with a pose to a multimodal model that reads the coordinates and builds the pose), decisions by the supervisor: OpenAI-compatible providers over plain `fetch` — Google Gemini first, OpenRouter and Groq as optional fallbacks, or any custom endpoint — with model chains that fall back on rate limits, outages and timeouts; sign-in required; daily quotas per user and for the site; nothing stored but the counters; the free tiers' region rule (EEA, Switzerland and UK refused while `AI_REGION_RESTRICTION=on`); a one-time disclosure before the first message; photos downscaled and re-encoded in the browser; the keypoints are fitted to the figure in the browser (S2's fitter). The owner creates the keys with personal accounts; agents never sign up anywhere or call a provider (tests use a local mock). |
+| A14 | AI assistant (F16) | Owner request of 2026-11-30 (a supervisor model routes each question: usage questions to a small model answering from a user guide, a photo with a pose to a multimodal model that reads the coordinates and builds the pose), decisions by the supervisor: OpenAI-compatible providers over plain `fetch` — Google Gemini first, OpenRouter and Groq as optional fallbacks, or any custom endpoint — with model chains that fall back on rate limits, outages and timeouts; sign-in required; daily quotas per user and for the site; nothing stored but the counters; the free tiers' region rule (EEA, Switzerland and UK refused while `AI_REGION_RESTRICTION=on`); a one-time disclosure before the first message; photos downscaled and re-encoded in the browser; the keypoints are fitted to the figure in the browser (S2's fitter). The owner creates the keys with personal accounts; agents never sign up anywhere or call a provider (tests use a local mock). Guardrail (owner request 2026-11-30): only usage questions and photo → pose; everything else, including any attempt to override the assistant's instructions, gets a fixed refusal — a rule-based pre-filter before any AI call, a strict supervisor that fails closed, and checks on the agents' answers (ARCH §9.13, ADR-069). The flow is a fixed router in plain TypeScript without an agent framework such as LangGraph (ADR-070). |
 
 ## 18. Roadmap & out of scope
 

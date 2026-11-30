@@ -286,6 +286,16 @@ into a pose for a figure. It runs on a free AI provider that **you** sign up for
 account. Without an API key the assistant is switched off and invisible; everything else works the
 same. How it works: [docs/ARCHITECTURE.md §9.13](docs/ARCHITECTURE.md).
 
+**Guardrail:** the assistant does only those two things. Anything else — small talk, general
+questions, code, writing, drawing advice, questions about its own instructions, and every attempt to
+make it ignore its rules — gets one fixed reply ("Sorry, I can't help with that…", in Vietnamese for
+Vietnamese messages). Obvious attempts are refused by rules before any AI call and don't count toward
+the daily limit; the rest are judged by the supervisor model, and the agents' answers are checked
+before they are shown ([ARCHITECTURE §9.13 "Guardrails"](docs/ARCHITECTURE.md), ADR-069). The flow is
+a fixed router in plain TypeScript, not an agent framework such as LangGraph (ADR-070). The guardrail
+is tested against a local mock provider; run the live evaluation with your key once
+(`npm run eval:assistant`, [TEST_PLAN §4.26](docs/TEST_PLAN.md)).
+
 **Set it up:**
 
 1. Create an API key with a provider. The default model chains start with **Google Gemini** (a key
