@@ -4,7 +4,7 @@ import { ASSISTANT_REPLIES } from "@/features/assistant/replies";
 import { expectApiError, expectJson, type ArtikinApi } from "../fixtures/api-client";
 import { requireFeatures } from "../fixtures/features";
 import { expect, test } from "../fixtures/test";
-import { NOT_CONFIGURED_REASON, assistantConfigured, pngDataUrl, solidPng } from "../helpers/assistant";
+import { NOT_CONFIGURED_REASON, OWN_KEYS, assistantConfigured, pngDataUrl, solidPng } from "../helpers/assistant";
 
 /**
  * AI assistant API (PROJECT F16, ARCHITECTURE §9.13, TEST_PLAN §4.24) against the local mock
@@ -174,5 +174,28 @@ test.describe("AI assistant API — mock provider", () => {
     const { answer, refusal } = await askWithReason(api, { message: "How do I lock the pose?" });
     expect(answer.route).toBe("guide");
     expect(refusal).toBeNull();
+  });
+
+  test("AST-22 a user's own Gemini key is checked, used for its request only and kept off the free quota @p0", async ({ signedInApi }) => {
+    const { api } = signedInApi;
+    const withKey = (key: string) => ({ "X-Artikin-AI-Key": key });
+    const check = (key: string) => api.raw("POST", "/api/assistant/key-check", { data: {}, headers: withKey(key) });
+    const first = await check(OWN_KEYS.valid);
+    test.skip(first.status() === 503, "This build offers no own keys (no Gemini model in its chains; TEST_PLAN §4.24)");
+    expect(await expectJson(first, 200)).toEqual({ ok: true, limited: false });
+    await expectApiError(await check(OWN_KEYS.invalid), 400, "AI_USER_KEY_INVALID");
+    expect(await expectJson(await check(OWN_KEYS.limited), 200)).toEqual({ ok: true, limited: true });
+
+    const question = { message: "How do I lock the pose?" };
+    const answer = await expectJson<AssistantResponse>(await api.raw("POST", "/api/assistant", { data: question, headers: withKey(OWN_KEYS.valid) }), 200);
+    expect(answer).toMatchObject({ route: "guide", reply: expect.stringContaining("From the guide (your key)") });
+    expect((await usage(api)).chat.used, "own-key requests don't use the free messages").toBe(0);
+
+    const refused = await expectApiError(await api.raw("POST", "/api/assistant", { data: question, headers: withKey(OWN_KEYS.invalid) }), 400, "AI_USER_KEY_INVALID");
+    expect(JSON.stringify(refused)).not.toContain(OWN_KEYS.invalid);
+    const limited = await expectApiError(await api.raw("POST", "/api/assistant", { data: question, headers: withKey(OWN_KEYS.limited) }), 503, "AI_BUSY");
+    expect(limited.error.details).toMatchObject({ ownKey: true });
+    await expectApiError(await api.raw("POST", "/api/assistant", { data: question, headers: withKey("not a key") }), 400, "AI_USER_KEY_INVALID");
+    expect((await usage(api)).chat.used).toBe(0);
   });
 });

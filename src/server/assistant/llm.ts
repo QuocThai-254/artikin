@@ -42,7 +42,7 @@ export interface CompletionResult {
   model: string;
 }
 
-export type AttemptFailureKind = "rate-limited" | "unavailable" | "timeout" | "rejected";
+export type AttemptFailureKind = "rate-limited" | "unavailable" | "timeout" | "rejected" | "auth";
 
 export interface AttemptFailure {
   provider: AiProviderId;
@@ -57,6 +57,8 @@ export class LlmChainError extends Error {
   readonly kind: "busy" | "timeout" | "provider";
   readonly retryAfterSeconds: number;
   readonly failures: readonly AttemptFailure[];
+  /** A model refused the API key (401, 403, or a 400 that names the key). */
+  readonly authFailed: boolean;
 
   constructor(failures: readonly AttemptFailure[], deadlineReached = false) {
     const kinds = new Set(failures.map((failure) => failure.kind));
@@ -70,6 +72,7 @@ export class LlmChainError extends Error {
     this.name = "LlmChainError";
     this.kind = kind;
     this.failures = failures;
+    this.authFailed = kinds.has("auth");
     const waits = failures.map((failure) => failure.retryAfterSeconds).filter((value): value is number => value !== undefined && value > 0);
     this.retryAfterSeconds = Math.min(3600, Math.max(5, waits.length > 0 ? Math.min(...waits) : 60));
   }
@@ -140,6 +143,48 @@ export function messageTextOf(payload: unknown): string {
   return "";
 }
 
+/** Error bodies that blame the API key (Gemini answers a bad key with 400 `API_KEY_INVALID`). */
+const KEY_ERROR = /API_KEY_INVALID|API key not valid|API_KEY_EXPIRED|API key expired|API_KEY_SERVICE_BLOCKED|invalid[ _-]?api[ _-]?key|incorrect api key/i;
+
+/** The start of an error body (≤ 4 KB), only to classify it; never logged. */
+export async function errorBodyStart(response: Response, maxBytes = 4096): Promise<string> {
+  const reader = response.body?.getReader();
+  if (!reader) return "";
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (total < maxBytes) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      chunks.push(value);
+      total += value.byteLength;
+    }
+  } catch {
+    // an aborted or broken body classifies as no text
+  } finally {
+    await reader.cancel().catch(() => undefined);
+  }
+  const bytes = new Uint8Array(Math.min(total, maxBytes));
+  let offset = 0;
+  for (const chunk of chunks) {
+    const part = chunk.subarray(0, bytes.length - offset);
+    bytes.set(part, offset);
+    offset += part.byteLength;
+    if (offset >= bytes.length) break;
+  }
+  return new TextDecoder().decode(bytes);
+}
+
+/** Whether a failed response says the API key was refused (401, 403, or a 400 naming the key). */
+export async function isKeyRejection(response: Response): Promise<boolean> {
+  if (response.status === 401 || response.status === 403) {
+    await response.body?.cancel().catch(() => undefined);
+    return true;
+  }
+  if (response.status !== 400) return false;
+  return KEY_ERROR.test(await errorBodyStart(response));
+}
+
 async function attempt(
   model: AiModel,
   request: CompletionRequest,
@@ -175,6 +220,10 @@ async function attempt(
     };
   }
   if (!response.ok) {
+    if (await isKeyRejection(response)) {
+      // A refused key fails every JSON mode the same way: no retry with another format.
+      return { ok: false, failure: { ...base, kind: "auth", status: response.status }, jsonRejected: false };
+    }
     await response.body?.cancel().catch(() => undefined);
     const kind: AttemptFailureKind = response.status >= 500 || response.status === 408 ? "unavailable" : "rejected";
     // A 400 to a structured-output request is most often an unsupported `response_format`.

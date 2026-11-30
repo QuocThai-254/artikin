@@ -74,9 +74,25 @@ export interface AssistantAvailability {
   pose: boolean;
   /** Labels of the AI providers that may process messages, in chain order (disclosure). */
   providers: string[];
+  /** Users may use their own Gemini key (the chains list Gemini models; only when `enabled`). */
+  ownKey?: boolean;
 }
 
-export const ASSISTANT_DISABLED: AssistantAvailability = { enabled: false, pose: false, providers: [] };
+export const ASSISTANT_DISABLED: AssistantAvailability = { enabled: false, pose: false, providers: [], ownKey: false };
+
+/**
+ * A user's own Gemini API key travels only in this request header of assistant requests (never in
+ * a body, a cookie or the database; ARCHITECTURE §9.13 "Own key").
+ */
+export const OWN_KEY_HEADER = "X-Artikin-AI-Key";
+/** Length and characters only (key formats change; the server asks the provider on save). */
+export const OWN_KEY_PATTERN = /^[A-Za-z0-9._-]{30,200}$/;
+
+/** `POST /api/assistant/key-check` → 200: the provider accepted the key (`limited`: but it is rate-limited now). */
+export interface AssistantKeyCheckResponse {
+  ok: true;
+  limited: boolean;
+}
 
 export const ASSISTANT_LIMITS = {
   messageLength: 2000,

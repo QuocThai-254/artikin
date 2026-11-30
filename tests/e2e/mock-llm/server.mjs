@@ -9,6 +9,10 @@
 //                   → status out_of_scope; "mock-leak" → repeats the prompt's canary
 //   artikin_pose  → a fixed T-pose of a front-facing person (or nobody when the note says so)
 // Model "mock-busy" always answers 429 (fallback tests); "mock-broken" returns invalid JSON.
+// Keys: "mock" is the site's key; test own keys start with "test-own-key-" ("-invalid-" ones are
+// refused like Gemini refuses a bad key, "-limited-" ones answer 429); anything else gets 401.
+// Answers made with an own key say "(your key)", so E2E can tell which key was used.
+// `GET /v1/models` answers the own-key check the same way.
 // Usage: node tests/e2e/mock-llm/server.mjs [--port 3015]   (binds localhost only)
 
 import { readFileSync } from "node:fs";
@@ -72,7 +76,7 @@ function pose(body) {
   };
 }
 
-function guide(body) {
+function guide(body, ownKey) {
   const system = textOf(body.messages?.[0]?.content);
   const question = String(userData(body.messages?.[1]?.content).question ?? "");
   if (/mock-out-of-scope/.test(question)) return { status: "out_of_scope", answer: "" };
@@ -84,7 +88,19 @@ function guide(body) {
   if (!match) return { status: "not_covered", answer: "" };
   const title = match[1].replace(/\s*\([^)]*\)\s*$/, "");
   const paragraph = match[2].replace(/\s+/g, " ").trim();
-  return { status: "answered", answer: `From the guide, **${title}**:\n\n- ${paragraph || "See that section of the guide."}` };
+  return { status: "answered", answer: `From the guide${ownKey ? " (your key)" : ""}, **${title}**:\n\n- ${paragraph || "See that section of the guide."}` };
+}
+
+/** "site", "own", or the refusal to send for this Bearer key. */
+function keyOf(authorization) {
+  const key = /^Bearer (\S+)$/.exec(authorization ?? "")?.[1] ?? "";
+  if (key === "mock") return { kind: "site" };
+  if (!key.startsWith("test-own-key-")) return { status: 401, body: { error: { message: "Missing or unknown key" } } };
+  if (key.includes("-invalid-")) {
+    return { status: 400, body: { error: { code: 400, message: "API key not valid. Please pass a valid API key.", status: "INVALID_ARGUMENT" } } };
+  }
+  if (key.includes("-limited-")) return { status: 429, body: { error: { message: "Resource has been exhausted" } }, headers: { "retry-after": "30" } };
+  return { kind: "own" };
 }
 
 const server = createServer((request, response) => {
@@ -93,8 +109,13 @@ const server = createServer((request, response) => {
     response.end(JSON.stringify(value));
   };
   if (request.method === "GET" && request.url === "/health") return send(200, { ok: true });
+  const key = keyOf(request.headers.authorization);
+  if (request.method === "GET" && request.url?.endsWith("/models")) {
+    if (key.status) return send(key.status, key.body, key.headers);
+    return send(200, { object: "list", data: [{ id: "mock-router", object: "model" }, { id: "mock-guide", object: "model" }] });
+  }
   if (request.method !== "POST" || !request.url?.endsWith("/chat/completions")) return send(404, { error: { message: "Not found" } });
-  if (!/^Bearer \S+/.test(request.headers.authorization ?? "")) return send(401, { error: { message: "Missing key" } });
+  if (key.status) return send(key.status, key.body, key.headers);
   let raw = "";
   request.setEncoding("utf8");
   request.on("data", (chunk) => {
@@ -111,7 +132,7 @@ const server = createServer((request, response) => {
     if (body.model === "mock-broken") return send(200, completion("not json at all"));
     const schema = body.response_format?.json_schema?.name;
     if (schema === "artikin_route") return send(200, completion(JSON.stringify(route(body))));
-    if (schema === "artikin_guide") return send(200, completion(JSON.stringify(guide(body))));
+    if (schema === "artikin_guide") return send(200, completion(JSON.stringify(guide(body, key.kind === "own"))));
     if (schema === "artikin_pose") return send(200, completion(JSON.stringify(pose(body))));
     return send(400, { error: { message: "Unknown structured output schema" } });
   });

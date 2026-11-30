@@ -1,11 +1,12 @@
 import { API_ERROR_CODES, type ApiErrorCode } from "@/features/workspaces/contract";
 
-import type { AssistantRequestBody, AssistantResponse, AssistantUsage } from "./contract";
+import { type AssistantKeyCheckResponse, type AssistantRequestBody, type AssistantResponse, type AssistantUsage, OWN_KEY_HEADER } from "./contract";
 
 /**
- * Typed browser client for the assistant API (`/api/assistant`, ARCHITECTURE §12). Same-origin
- * requests with the session cookie, always JSON. Errors are thrown as `AssistantApiError` (aborts
- * are re-thrown unchanged).
+ * Typed browser client for the assistant API (`/api/assistant`, `/api/assistant/key-check`,
+ * ARCHITECTURE §12). Same-origin requests with the session cookie, always JSON. The user's own
+ * Gemini key, when given, goes only into the `X-Artikin-AI-Key` header. Errors are thrown as
+ * `AssistantApiError` (aborts are re-thrown unchanged).
  */
 
 export type AssistantApiErrorCode = ApiErrorCode | "NETWORK_ERROR" | "UNKNOWN";
@@ -26,8 +27,11 @@ export class AssistantApiError extends Error {
 }
 
 export interface AssistantApiClient {
-  send(body: AssistantRequestBody, options?: { signal?: AbortSignal }): Promise<AssistantResponse>;
+  /** `ownKey`: run this request on the user's own Gemini key. */
+  send(body: AssistantRequestBody, options?: { signal?: AbortSignal; ownKey?: string }): Promise<AssistantResponse>;
   usage(options?: { signal?: AbortSignal }): Promise<AssistantUsage>;
+  /** Asks the server to check the key with the provider before it is saved. */
+  checkOwnKey(key: string, options?: { signal?: AbortSignal }): Promise<AssistantKeyCheckResponse>;
 }
 
 const FALLBACK_MESSAGES: Record<number, string> = {
@@ -61,13 +65,22 @@ function toApiError(status: number, payload: unknown): AssistantApiError {
 export function createAssistantApiClient(options: { baseUrl?: string; fetch?: typeof fetch } = {}): AssistantApiClient {
   const baseUrl = options.baseUrl ?? "";
 
-  async function request<T>(method: "GET" | "POST", body: unknown, signal?: AbortSignal): Promise<T> {
+  async function request<T>(
+    method: "GET" | "POST",
+    path: string,
+    body: unknown,
+    { signal, ownKey }: { signal?: AbortSignal | undefined; ownKey?: string | undefined } = {},
+  ): Promise<T> {
     const fetchImpl = options.fetch ?? globalThis.fetch;
     let response: Response;
     try {
-      response = await fetchImpl(`${baseUrl}/api/assistant`, {
+      response = await fetchImpl(`${baseUrl}${path}`, {
         method,
-        headers: method === "POST" ? { Accept: "application/json", "Content-Type": "application/json" } : { Accept: "application/json" },
+        headers: {
+          Accept: "application/json",
+          ...(method === "POST" ? { "Content-Type": "application/json" } : {}),
+          ...(ownKey ? { [OWN_KEY_HEADER]: ownKey } : {}),
+        },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
         credentials: "same-origin",
         cache: "no-store",
@@ -88,10 +101,13 @@ export function createAssistantApiClient(options: { baseUrl?: string; fetch?: ty
   }
 
   return {
-    send: (body, sendOptions) => request<AssistantResponse>("POST", body, sendOptions?.signal),
+    send: (body, sendOptions) =>
+      request<AssistantResponse>("POST", "/api/assistant", body, { signal: sendOptions?.signal, ownKey: sendOptions?.ownKey }),
     async usage(usageOptions) {
-      return (await request<{ usage: AssistantUsage }>("GET", undefined, usageOptions?.signal)).usage;
+      return (await request<{ usage: AssistantUsage }>("GET", "/api/assistant", undefined, { signal: usageOptions?.signal })).usage;
     },
+    checkOwnKey: (key, checkOptions) =>
+      request<AssistantKeyCheckResponse>("POST", "/api/assistant/key-check", {}, { signal: checkOptions?.signal, ownKey: key }),
   };
 }
 

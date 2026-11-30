@@ -26,6 +26,16 @@ export async function assistantConfigured(api: ArtikinApi): Promise<boolean> {
 export const NOT_CONFIGURED_REASON =
   "Needs a server built and started with the mock AI provider (TEST_PLAN §4.24: AI_CUSTOM_BASE_URL=http://localhost:3015/v1 …)";
 
+/**
+ * Fake own Gemini keys the mock provider knows (`tests/e2e/mock-llm/server.mjs`): accepted, refused
+ * like a bad Gemini key, and rate-limited. Never real keys.
+ */
+export const OWN_KEYS = {
+  valid: "test-own-key-valid-0123456789abcdefghijklmn",
+  invalid: "test-own-key-invalid-0123456789abcdefghijkl",
+  limited: "test-own-key-limited-0123456789abcdefghijk",
+} as const;
+
 /** A valid PNG (solid RGB color) of this size, e.g. as an assistant photo. */
 export function solidPng(width: number, height: number, rgb: [number, number, number] = [200, 190, 175]): Buffer {
   const chunk = (type: string, data: Buffer) => {

@@ -8,6 +8,7 @@ import { AssistantApiError } from "@/features/assistant/api-client";
 import { AssistantAvailabilityProvider } from "@/features/assistant/availability";
 import { ASSISTANT_CONSENT_KEY } from "@/features/assistant/consent";
 import type { AssistantAvailability, AssistantRequestBody, AssistantResponse } from "@/features/assistant/contract";
+import { OWN_KEY_STORAGE_KEY, resetOwnKeyMemoryForTests } from "@/features/assistant/own-key";
 import { ASSISTANT_REPLIES } from "@/features/assistant/replies";
 import { AUTH_HINT_COOKIE } from "@/lib/auth/auth-hint";
 
@@ -19,15 +20,16 @@ import { assistantUiStore } from "./assistant-store";
 import { AssistantToolbarButton } from "./assistant-toolbar";
 import { SafeMarkdown } from "./safe-markdown";
 
-const api = vi.hoisted(() => ({ send: vi.fn(), usage: vi.fn() }));
+const api = vi.hoisted(() => ({ send: vi.fn(), usage: vi.fn(), checkOwnKey: vi.fn() }));
 
 vi.mock("@/features/assistant/api-client", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/features/assistant/api-client")>()),
   assistantApi: api,
 }));
 
-const CONFIGURED: AssistantAvailability = { enabled: true, pose: true, providers: ["Google Gemini", "OpenRouter"] };
+const CONFIGURED: AssistantAvailability = { enabled: true, pose: true, providers: ["Google Gemini", "OpenRouter"], ownKey: true };
 const USAGE = { chat: { used: 1, limit: 40 }, pose: { used: 0, limit: 10 }, resetsAt: "2026-12-01T00:00:00.000Z" };
+const OWN_KEY = "test-own-key-0123456789abcdefghijklmnopqrstuvw";
 
 function setCookie(signedIn: boolean) {
   document.cookie = signedIn ? `${AUTH_HINT_COOKIE}=1; path=/` : `${AUTH_HINT_COOKIE}=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/`;
@@ -71,10 +73,15 @@ beforeAll(() => {
 beforeEach(() => {
   setCookie(true);
   localStorage.clear();
+  sessionStorage.clear();
+  resetOwnKeyMemoryForTests();
   api.send.mockReset();
+  api.checkOwnKey.mockReset();
   api.usage.mockReset().mockResolvedValue(USAGE);
   act(() => {
     assistantUiStore.getState().reset();
+    assistantUiStore.getState().removeOwnKey();
+    assistantUiStore.getState().setOwnKeyDialogOpen(false);
     assistantUiStore.getState().setOpen(false);
   });
 });
@@ -190,11 +197,12 @@ describe("assistant panel", () => {
     expect(await screen.findByTestId("assistant-sign-in")).toHaveTextContent("Your session has ended");
   });
 
-  it("hides photo controls when photo reading is not configured", async () => {
+  it("hides photo controls when photo reading is not configured, and own keys when the site can't use them", async () => {
     const { user } = setup({ enabled: true, pose: false, providers: ["Groq"] });
     await openAndConsent(user);
     expect(screen.queryByTestId("assistant-attach")).toBeNull();
     expect(screen.getByTestId("assistant-empty")).not.toHaveTextContent("photo");
+    expect(screen.queryByTestId("assistant-own-key")).toBeNull();
   });
 
   it("shows a refusal but never sends the refused turn back as history", async () => {
@@ -220,6 +228,83 @@ describe("assistant panel", () => {
         ],
       }),
     );
+  });
+
+  it("offers the user's own Gemini key when the free messages run out, then retries on it", async () => {
+    api.send
+      .mockRejectedValueOnce(
+        new AssistantApiError({ status: 429, code: "AI_QUOTA_REACHED", message: "You've used today's assistant messages.", details: { kind: "chat", scope: "user", resetsAt: USAGE.resetsAt } }),
+      )
+      .mockResolvedValueOnce(reply({ reply: "Answered on your key." }));
+    api.checkOwnKey.mockResolvedValueOnce({ ok: true, limited: false });
+    const { user } = setup();
+    const input = await openAndConsent(user);
+    await user.type(input, "How do I lock?{Enter}");
+    const error = await screen.findByTestId("assistant-error");
+    expect(screen.queryByTestId("assistant-retry")).toBeNull();
+
+    await user.click(within(error).getByTestId("assistant-use-own-key"));
+    const dialog = await screen.findByTestId("assistant-own-key-dialog");
+    expect(dialog).toHaveTextContent("Artikin never stores it");
+    expect(within(dialog).getByRole("link", { name: /Google AI Studio/ })).toHaveAttribute("rel", "noopener noreferrer");
+    expect(within(dialog).getByTestId("assistant-own-key-input")).toHaveFocus();
+    await user.type(within(dialog).getByTestId("assistant-own-key-input"), OWN_KEY);
+    await user.click(within(dialog).getByTestId("assistant-own-key-save"));
+    await waitFor(() => expect(screen.queryByTestId("assistant-own-key-dialog")).toBeNull());
+    expect(api.checkOwnKey).toHaveBeenCalledWith(OWN_KEY);
+    expect(sessionStorage.getItem(OWN_KEY_STORAGE_KEY)).toBe(OWN_KEY);
+    expect(localStorage.getItem(OWN_KEY_STORAGE_KEY)).toBeNull();
+    expect(screen.getByTestId("assistant-usage")).toHaveTextContent("Using your Gemini key ••••tuvw");
+
+    await user.click(screen.getByTestId("assistant-retry"));
+    await screen.findByText("Answered on your key.");
+    expect(api.send).toHaveBeenLastCalledWith(expect.objectContaining({ message: "How do I lock?" }), { ownKey: OWN_KEY });
+  });
+
+  it("explains a refused key without saving it, remembers a key on request and removes it everywhere", async () => {
+    api.checkOwnKey
+      .mockRejectedValueOnce(new AssistantApiError({ status: 400, code: "AI_USER_KEY_INVALID", message: "Google didn't accept your Gemini key. Check it or replace it with a new one." }))
+      .mockResolvedValueOnce({ ok: true, limited: false });
+    const { user } = setup();
+    await openAndConsent(user);
+    await user.click(screen.getByTestId("assistant-own-key"));
+    const dialog = await screen.findByTestId("assistant-own-key-dialog");
+    const field = within(dialog).getByTestId("assistant-own-key-input");
+    await user.type(field, "too-short");
+    await user.click(within(dialog).getByTestId("assistant-own-key-save"));
+    expect(within(dialog).getByTestId("assistant-own-key-error")).toHaveTextContent("doesn't look like a Gemini API key");
+    expect(api.checkOwnKey).not.toHaveBeenCalled();
+
+    await user.clear(field);
+    await user.type(field, OWN_KEY);
+    await user.click(within(dialog).getByTestId("assistant-own-key-save"));
+    expect(await within(dialog).findByTestId("assistant-own-key-error")).toHaveTextContent("Google didn't accept your Gemini key");
+    expect(sessionStorage.getItem(OWN_KEY_STORAGE_KEY)).toBeNull();
+
+    await user.click(within(dialog).getByTestId("assistant-own-key-remember"));
+    await user.click(within(dialog).getByTestId("assistant-own-key-save"));
+    await waitFor(() => expect(screen.queryByTestId("assistant-own-key-dialog")).toBeNull());
+    expect(localStorage.getItem(OWN_KEY_STORAGE_KEY)).toBe(OWN_KEY);
+
+    await user.click(screen.getByTestId("assistant-own-key"));
+    const again = await screen.findByTestId("assistant-own-key-dialog");
+    expect(within(again).getByTestId("assistant-own-key-current")).toHaveTextContent("••••tuvw");
+    expect(within(again).getByTestId("assistant-own-key-current")).toHaveTextContent("Remembered on this device");
+    await user.click(within(again).getByTestId("assistant-own-key-remove"));
+    expect(localStorage.getItem(OWN_KEY_STORAGE_KEY)).toBeNull();
+    expect(screen.getByTestId("assistant-usage")).not.toHaveTextContent("Gemini key");
+  });
+
+  it("offers to replace a key that Google refused", async () => {
+    api.checkOwnKey.mockResolvedValueOnce({ ok: true, limited: false });
+    api.send.mockRejectedValueOnce(new AssistantApiError({ status: 400, code: "AI_USER_KEY_INVALID", message: "Google didn't accept your Gemini key.", details: { reason: "rejected" } }));
+    const { user } = setup();
+    const input = await openAndConsent(user);
+    await act(() => assistantUiStore.getState().checkAndSaveOwnKey(OWN_KEY, false));
+    await user.type(input, "How do I lock?{Enter}");
+    const error = await screen.findByTestId("assistant-error");
+    expect(within(error).getByTestId("assistant-use-own-key")).toHaveTextContent("Replace key");
+    expect(within(error).getByTestId("assistant-retry")).toBeVisible();
   });
 });
 

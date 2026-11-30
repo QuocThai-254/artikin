@@ -86,6 +86,8 @@ export const API_ERROR_CODES = [
   "AI_BUSY",
   "AI_PROVIDER_ERROR",
   "AI_TIMEOUT",
+  "AI_USER_KEY_INVALID",
+  "AI_KEY_CHECK_LIMIT",
   "INTERNAL",
 ] as const;
 

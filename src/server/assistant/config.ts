@@ -33,6 +33,8 @@ export interface AiModel {
 export interface AssistantLimits {
   user: { chat: number; pose: number };
   global: { chat: number; pose: number };
+  /** Per user and UTC day for requests with the user's own key (protects the site's functions). */
+  ownKey: { chat: number; pose: number };
 }
 
 export interface AssistantConfig {
@@ -44,6 +46,12 @@ export interface AssistantConfig {
   limits: AssistantLimits;
   /** Refuse requests from the EEA, Switzerland and the UK (free-tier terms). */
   regionRestriction: boolean;
+  /** The Gemini models of each role's configured chain, in order, whether or not the site has a Gemini key. */
+  geminiModels: Readonly<Record<AiRole, readonly string[]>>;
+  /** Gemini's OpenAI-compatible base URL (`AI_GEMINI_BASE_URL` may point it at a local mock). */
+  geminiBaseUrl: string;
+  /** Users may bring their own Gemini key: enabled, and Gemini models for the supervisor and guide. */
+  ownKeyEnabled: boolean;
 }
 
 const PROVIDERS: Readonly<Record<AiProviderId, { label: string; baseUrl: string }>> = {
@@ -52,6 +60,8 @@ const PROVIDERS: Readonly<Record<AiProviderId, { label: string; baseUrl: string 
   groq: { label: "Groq", baseUrl: "https://api.groq.com/openai/v1" },
   custom: { label: "Custom AI provider", baseUrl: "" },
 };
+
+export const GEMINI_PROVIDER_LABEL = PROVIDERS.gemini.label;
 
 const TEXT_CHAIN =
   "gemini:gemini-3.5-flash-lite,gemini:gemini-3.1-flash-lite,openrouter:google/gemma-4-26b-a4b-it:free,groq:openai/gpt-oss-20b";
@@ -67,6 +77,7 @@ export const DEFAULT_MODEL_CHAINS: Readonly<Record<AiRole, string>> = {
 export const DEFAULT_ASSISTANT_LIMITS: AssistantLimits = {
   user: { chat: 40, pose: 10 },
   global: { chat: 400, pose: 40 },
+  ownKey: { chat: 200, pose: 50 },
 };
 
 const optionalText = z.preprocess(
@@ -93,6 +104,9 @@ const AssistantEnvSchema = z.object({
   AI_USER_DAILY_POSE_LIMIT: limit(DEFAULT_ASSISTANT_LIMITS.user.pose),
   AI_GLOBAL_DAILY_CHAT_LIMIT: limit(DEFAULT_ASSISTANT_LIMITS.global.chat),
   AI_GLOBAL_DAILY_POSE_LIMIT: limit(DEFAULT_ASSISTANT_LIMITS.global.pose),
+  AI_USER_KEY_DAILY_CHAT_LIMIT: limit(DEFAULT_ASSISTANT_LIMITS.ownKey.chat),
+  AI_USER_KEY_DAILY_POSE_LIMIT: limit(DEFAULT_ASSISTANT_LIMITS.ownKey.pose),
+  AI_GEMINI_BASE_URL: optionalText,
   AI_REGION_RESTRICTION: optionalText,
   BETTER_AUTH_URL: optionalText,
 });
@@ -138,11 +152,13 @@ export function readAssistantConfig(env: Readonly<Record<string, string | undefi
     throw new Error(`Invalid assistant environment: ${z.prettifyError(parsed.error)}`);
   }
   const vars = parsed.data;
+  const geminiBaseUrl =
+    vars.AI_GEMINI_BASE_URL && isAllowedBaseUrl(vars.AI_GEMINI_BASE_URL) ? vars.AI_GEMINI_BASE_URL : PROVIDERS.gemini.baseUrl;
   const providers = new Map<AiProviderId, AiProvider>();
   const add = (id: AiProviderId, apiKey: string | undefined, baseUrl = PROVIDERS[id].baseUrl, headers: Record<string, string> = {}) => {
     if (apiKey && baseUrl) providers.set(id, { id, label: PROVIDERS[id].label, baseUrl, apiKey, headers });
   };
-  add("gemini", vars.GEMINI_API_KEY);
+  add("gemini", vars.GEMINI_API_KEY, geminiBaseUrl);
   add("openrouter", vars.OPENROUTER_API_KEY, undefined, {
     // Optional attribution headers (OpenRouter's app rankings).
     "X-Title": "Artikin",
@@ -159,13 +175,16 @@ export function readAssistantConfig(env: Readonly<Record<string, string | undefi
     vision: vars.AI_VISION_MODELS,
   };
   const chains = {} as Record<AiRole, AiModel[]>;
+  const geminiModels = {} as Record<AiRole, string[]>;
   for (const role of AI_ROLES) {
     const { entries } = parseModelChain(overrides[role] ?? DEFAULT_MODEL_CHAINS[role]);
     const seen = new Set<string>();
     chains[role] = [];
+    geminiModels[role] = [];
     for (const entry of entries) {
       const provider = providers.get(entry.provider);
       const key = `${entry.provider}:${entry.model}`;
+      if (entry.provider === "gemini" && !geminiModels[role].includes(entry.model)) geminiModels[role].push(entry.model);
       if (!provider || seen.has(key)) continue;
       seen.add(key);
       chains[role].push({ provider, model: entry.model });
@@ -180,8 +199,12 @@ export function readAssistantConfig(env: Readonly<Record<string, string | undefi
     limits: {
       user: { chat: vars.AI_USER_DAILY_CHAT_LIMIT, pose: vars.AI_USER_DAILY_POSE_LIMIT },
       global: { chat: vars.AI_GLOBAL_DAILY_CHAT_LIMIT, pose: vars.AI_GLOBAL_DAILY_POSE_LIMIT },
+      ownKey: { chat: vars.AI_USER_KEY_DAILY_CHAT_LIMIT, pose: vars.AI_USER_KEY_DAILY_POSE_LIMIT },
     },
     regionRestriction: (vars.AI_REGION_RESTRICTION ?? "on").toLowerCase() !== "off",
+    geminiModels,
+    geminiBaseUrl,
+    ownKeyEnabled: enabled && geminiModels.supervisor.length > 0 && geminiModels.guide.length > 0,
   };
 }
 
@@ -199,14 +222,14 @@ export function resetAssistantConfigForTests(): void {
 
 /** What the editor pages pass to the UI: no keys, only whether and with whom it works. */
 export function availabilityOf(config: AssistantConfig): AssistantAvailability {
-  if (!config.enabled) return { enabled: false, pose: false, providers: [] };
+  if (!config.enabled) return { enabled: false, pose: false, providers: [], ownKey: false };
   const labels: string[] = [];
   for (const role of AI_ROLES) {
     for (const { provider } of config.chains[role]) {
       if (!labels.includes(provider.label)) labels.push(provider.label);
     }
   }
-  return { enabled: true, pose: config.poseEnabled, providers: labels };
+  return { enabled: true, pose: config.poseEnabled, providers: labels, ownKey: config.ownKeyEnabled };
 }
 
 export function getAssistantAvailability(): AssistantAvailability {
@@ -214,6 +237,6 @@ export function getAssistantAvailability(): AssistantAvailability {
     return availabilityOf(getAssistantConfig());
   } catch (error) {
     console.error(`[assistant] Configuration error: ${error instanceof Error ? error.name : "unknown"}`);
-    return { enabled: false, pose: false, providers: [] };
+    return { enabled: false, pose: false, providers: [], ownKey: false };
   }
 }

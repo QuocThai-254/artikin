@@ -121,25 +121,61 @@ export class AssistantRegionError extends AppError {
 
 export type AssistantQuotaKind = "chat" | "pose";
 
-/** A daily quota (per user or for the whole site) is used up; it resets at `resetsAt` (UTC). */
+/**
+ * A daily quota is used up — the user's or the whole site's free one, or the user's cap for
+ * requests with their own key (`own-key`); it resets at `resetsAt` (UTC).
+ */
 export class AssistantQuotaError extends AppError {
-  constructor(kind: AssistantQuotaKind, scope: "user" | "global", resetsAt: string) {
+  constructor(kind: AssistantQuotaKind, scope: "user" | "global" | "own-key", resetsAt: string) {
     const what = kind === "pose" ? "photo readings" : "assistant messages";
     super(
       "AI_QUOTA_REACHED",
       429,
       scope === "user"
         ? `You've used today's ${what}. They reset at midnight UTC.`
-        : `Today's ${what} for everyone are used up. They reset at midnight UTC.`,
+        : scope === "own-key"
+          ? `You've used today's ${what} with your own key on Artikin. They reset at midnight UTC.`
+          : `Today's ${what} for everyone are used up. They reset at midnight UTC.`,
       { kind, scope, resetsAt },
     );
   }
 }
 
-/** Every model of the chain is rate-limited or unavailable; `details.retryAfter` in seconds. */
+/**
+ * Every model of the chain is rate-limited or unavailable; `details.retryAfter` in seconds.
+ * `ownKey`: the user's own key is at its limit (`details.ownKey: true`).
+ */
 export class AssistantBusyError extends AppError {
-  constructor(retryAfter: number) {
-    super("AI_BUSY", 503, "The assistant is busy right now. Please try again in a minute.", { retryAfter });
+  constructor(retryAfter: number, ownKey = false) {
+    super(
+      "AI_BUSY",
+      503,
+      ownKey
+        ? "Your Gemini key has reached its limit for now. Please try again later."
+        : "The assistant is busy right now. Please try again in a minute.",
+      ownKey ? { retryAfter, ownKey: true } : { retryAfter },
+    );
+  }
+}
+
+/** The user's own key is malformed or the provider refused it (`details.reason`). Never echoes the key. */
+export class AssistantOwnKeyError extends AppError {
+  constructor(reason: "format" | "rejected") {
+    super(
+      "AI_USER_KEY_INVALID",
+      400,
+      reason === "format"
+        ? "This doesn't look like a Gemini API key. Copy the whole key from Google AI Studio."
+        : "Google didn't accept your Gemini key. Check it or replace it with a new one.",
+      { reason },
+    );
+  }
+}
+
+/** Too many key checks by this user in the current hour (keeps the check from testing keys in bulk). */
+export class AssistantKeyCheckLimitError extends AppError {
+  constructor(resetsAt: string) {
+    super("AI_KEY_CHECK_LIMIT", 429, "You've checked too many keys in the last hour. Please try again later.", { resetsAt });
   }
 }
 

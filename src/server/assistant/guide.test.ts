@@ -99,6 +99,7 @@ describe("guide retrieval on docs/USER_GUIDE.md", async () => {
     ["how do I turn a photo into a pose", "Turn a photo into a pose"],
     ["are my photos stored or sent anywhere", "What the assistant sends"],
     ["which questions can't the assistant answer", "What the assistant can't help with"],
+    ["my free messages ran out, can I use my own api key", "Use your own Gemini key"],
   ])("%s → %s", (query, expected) => {
     expect(top(query)).toContain(expected);
   });

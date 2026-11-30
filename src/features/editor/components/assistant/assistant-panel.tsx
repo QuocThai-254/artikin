@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowUp, ImagePlus, RotateCcw, Sparkles, SquarePen, TriangleAlert, X } from "lucide-react";
+import { ArrowUp, ImagePlus, KeyRound, RotateCcw, Sparkles, SquarePen, TriangleAlert, X } from "lucide-react";
 import Link from "next/link";
 import {
   type ChangeEvent,
@@ -22,6 +22,7 @@ import { useAssistantAvailability } from "@/features/assistant/availability";
 import { hasAssistantConsent, saveAssistantConsent } from "@/features/assistant/consent";
 import { ASSISTANT_LIMITS, type AssistantFigureContext, type AssistantImageInput, type AssistantUsage } from "@/features/assistant/contract";
 import { ASSISTANT_IMAGE_TYPES, AssistantImageError, prepareAssistantImage } from "@/features/assistant/image-prep";
+import { maskOwnKey } from "@/features/assistant/own-key";
 import { cn } from "@/lib/utils";
 
 import { useEditor } from "../../store/context";
@@ -29,6 +30,7 @@ import { canEditPose } from "../../store/guards";
 import { editorReturnPath } from "../presets/my-presets-shared";
 import { useAssistantTargetFigure } from "./assistant-figure";
 import { type AssistantErrorInfo, type AssistantMessage, assistantUiStore, useAssistantUi } from "./assistant-store";
+import { OwnKeyDialog } from "./own-key-dialog";
 import { PoseResult } from "./pose-result";
 import { SafeMarkdown } from "./safe-markdown";
 
@@ -72,12 +74,32 @@ function usageText(usage: AssistantUsage, pose: boolean): string {
   return `${chat} message${chat === 1 ? "" : "s"}${pose ? ` · ${photos} photo${photos === 1 ? "" : "s"}` : ""} left today`;
 }
 
+function waitText(seconds: number): string {
+  return seconds < 90 ? `${seconds} seconds` : `${Math.ceil(seconds / 60)} minutes`;
+}
+
 function errorText(error: AssistantErrorInfo): string {
   const resetsAt = typeof error.details?.resetsAt === "string" ? localTime(error.details.resetsAt) : "";
   if (error.code === "AI_QUOTA_REACHED" && resetsAt) return `${error.message} (${resetsAt} your time)`;
   const wait = typeof error.details?.retryAfter === "number" ? error.details.retryAfter : null;
-  if (error.code === "AI_BUSY" && wait) return `The assistant is busy right now. Try again in ${wait < 90 ? `${wait} seconds` : `${Math.ceil(wait / 60)} minutes`}.`;
+  if (error.code === "AI_BUSY" && wait) {
+    return error.details?.ownKey === true
+      ? `Your Gemini key has reached its limit for now. Try again in ${waitText(wait)}.`
+      : `The assistant is busy right now. Try again in ${waitText(wait)}.`;
+  }
   return error.message;
+}
+
+/** What an error offers about the user's own key, and whether it can be retried. */
+function errorActions(error: AssistantErrorInfo, ownKeyAvailable: boolean, hasOwnKey: boolean) {
+  const ownKeyCap = error.code === "AI_QUOTA_REACHED" && error.details?.scope === "own-key";
+  const keyProblem = error.code === "AI_USER_KEY_INVALID" || (error.code === "AI_BUSY" && error.details?.ownKey === true);
+  const freeLimit = (error.code === "AI_QUOTA_REACHED" && !ownKeyCap) || (error.code === "AI_BUSY" && !keyProblem);
+  return {
+    keyAction: !ownKeyAvailable ? null : keyProblem ? "Replace key" : freeLimit && !hasOwnKey ? "Use your own Gemini key" : null,
+    // With a key saved after the error, the free-limit and bad-key errors can be retried on it.
+    retryable: RETRYABLE.has(error.code) || (hasOwnKey && (error.code === "AI_USER_KEY_INVALID" || (error.code === "AI_QUOTA_REACHED" && !ownKeyCap))),
+  };
 }
 
 function SignInPrompt() {
@@ -166,23 +188,40 @@ function EmptyState({ pose, onAsk, onAttach }: { pose: boolean; onAsk: (text: st
   );
 }
 
-function ErrorNote({ error, onRetry }: { error: AssistantErrorInfo; onRetry?: () => void }) {
+function ErrorNote({ error, onRetry, keyAction }: { error: AssistantErrorInfo; onRetry?: (() => void) | undefined; keyAction?: string | null }) {
   return (
     <div role="alert" data-testid="assistant-error" data-code={error.code} className="flex flex-col gap-2 rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">
       <p className="flex gap-2">
         <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
         <span>{errorText(error)}</span>
       </p>
-      {onRetry && (
-        <Button variant="ghost" size="xs" className="self-start text-destructive hover:text-destructive" data-testid="assistant-retry" onClick={onRetry}>
-          <RotateCcw /> Try again
-        </Button>
+      {(onRetry || keyAction) && (
+        <div className="flex flex-wrap gap-1">
+          {onRetry && (
+            <Button variant="ghost" size="xs" className="text-destructive hover:text-destructive" data-testid="assistant-retry" onClick={onRetry}>
+              <RotateCcw /> Try again
+            </Button>
+          )}
+          {keyAction && (
+            <Button
+              variant="ghost"
+              size="xs"
+              className="text-foreground"
+              data-testid="assistant-use-own-key"
+              onClick={() => assistantUiStore.getState().setOwnKeyDialogOpen(true)}
+            >
+              <KeyRound /> {keyAction}
+            </Button>
+          )}
+        </div>
       )}
     </div>
   );
 }
 
 function MessageItem({ message, isLast, onRetry }: { message: AssistantMessage; isLast: boolean; onRetry: () => void }) {
+  const ownKeyAvailable = useAssistantAvailability().ownKey === true;
+  const hasOwnKey = useAssistantUi((s) => s.ownKey !== null);
   if (message.role === "user") {
     return (
       <li data-testid="assistant-message" data-role="user" className="ml-auto flex max-w-[85%] flex-col items-end gap-1.5">
@@ -195,9 +234,10 @@ function MessageItem({ message, isLast, onRetry }: { message: AssistantMessage; 
     );
   }
   if (message.error) {
+    const { keyAction, retryable } = errorActions(message.error, ownKeyAvailable, hasOwnKey);
     return (
       <li data-testid="assistant-message" data-role="assistant">
-        <ErrorNote error={message.error} onRetry={isLast && RETRYABLE.has(message.error.code) ? onRetry : undefined} />
+        <ErrorNote error={message.error} onRetry={isLast && retryable ? onRetry : undefined} keyAction={keyAction} />
       </li>
     );
   }
@@ -242,6 +282,7 @@ export function AssistantPanel() {
   const pending = useAssistantUi((s) => s.pending);
   const usage = useAssistantUi((s) => s.usage);
   const unauthorized = useAssistantUi((s) => s.unauthorized);
+  const ownKey = useAssistantUi((s) => s.ownKey);
   const figure = useFigureContext();
   const titleId = useId();
   const [consented, setConsented] = useState(() => hasAssistantConsent(availability.providers));
@@ -256,13 +297,22 @@ export function AssistantPanel() {
   const signedIn = hint === "in" && !unauthorized;
   const ready = signedIn && consented;
   const photos = availability.pose;
+  const ownKeyAvailable = availability.ownKey === true;
 
   useEffect(() => {
     if (signedIn) void assistantUiStore.getState().loadUsage();
   }, [signedIn]);
 
   useEffect(() => {
-    if (hint === "out" || hint === "signed-out") assistantUiStore.getState().reset();
+    if (signedIn && ownKeyAvailable) assistantUiStore.getState().loadOwnKey();
+  }, [signedIn, ownKeyAvailable]);
+
+  useEffect(() => {
+    if (hint === "out" || hint === "signed-out") {
+      assistantUiStore.getState().reset();
+      // A shared device: the next person must not use this user's key.
+      assistantUiStore.getState().removeOwnKey();
+    }
   }, [hint]);
 
   // Focus the composer (or the first control) on open. A Radix menu that opened the panel returns
@@ -397,9 +447,28 @@ export function AssistantPanel() {
             Assistant
           </h2>
           <p data-testid="assistant-usage" className="truncate text-[11px] text-muted-foreground tabular-nums">
-            {ready && usage ? usageText(usage, photos) : photos ? "Help with Artikin · photo to pose" : "Help with Artikin"}
+            {ready && ownKey
+              ? `Using your Gemini key ${maskOwnKey(ownKey.key)}`
+              : ready && usage
+                ? usageText(usage, photos)
+                : photos
+                  ? "Help with Artikin · photo to pose"
+                  : "Help with Artikin"}
           </p>
         </div>
+        {ready && ownKeyAvailable && (
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label={ownKey ? "Your Gemini key" : "Use your own Gemini key"}
+            title={ownKey ? "Your Gemini key" : "Use your own Gemini key"}
+            data-testid="assistant-own-key"
+            className={ownKey ? "text-primary hover:text-primary" : undefined}
+            onClick={() => assistantUiStore.getState().setOwnKeyDialogOpen(true)}
+          >
+            <KeyRound />
+          </Button>
+        )}
         {ready && messages.length > 0 && (
           <Button
             variant="ghost"
@@ -526,6 +595,7 @@ export function AssistantPanel() {
           </form>
         </>
       )}
+      {ownKeyAvailable && signedIn && <OwnKeyDialog />}
     </section>
   );
 }

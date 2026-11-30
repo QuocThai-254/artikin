@@ -1102,13 +1102,39 @@ rules is answered at once and doesn't count toward today's messages.
 
 **Assistant** shows under its title how many messages and photos you have left today, for example
 "38 messages · 9 photos left today". The counts reset at midnight UTC (usually 40 messages and 10
-photos a day; the site owner can change this). When one runs out, the panel says when it resets.
+photos a day; the site owner can change this). When one runs out, the panel says when it resets and
+offers **Use your own Gemini key** (see "Use your own Gemini key").
 
 - "The assistant is busy right now": the AI service is at its limit. Wait the time shown, then press
   **Try again**.
 - "The assistant isn't available in your region": with free AI services it can't be offered in the
   European Economic Area, Switzerland or the United Kingdom.
 - Large photos are shrunk before sending; files over 25 MB can't be used.
+
+### Use your own Gemini key
+
+<!-- keywords: own key, api key, gemini key, bring your own key, free messages used up, quota, limit reached, busy, google ai studio, replace key, remove key, key không hợp lệ -->
+
+**Use your own Gemini key** keeps the assistant going when today's free messages run out or the
+assistant is busy. It appears under those messages, and as the key button at the top of the panel.
+
+1. Open Google AI Studio from the link in the dialog, sign in with your Google account and create an
+   API key.
+2. Paste it into **Gemini API key** and click **Check and save**. Artikin asks Google whether the key
+   works; a key Google refuses isn't saved.
+3. Click **Try again** on the message that failed.
+
+While a key is in use, the top of the panel shows "Using your Gemini key" with its last four
+characters, and your messages don't use the free daily ones.
+
+- The key stays in your browser and is sent only with your assistant requests. Artikin never stores
+  it.
+- It is kept for this tab only, unless you turn on **Remember on this device**.
+- Requests count against your key and fall under your Google account's terms; on the free tier Google
+  may use them to improve its products. It's a good idea to restrict the key to the Generative
+  Language API in the Google Cloud console.
+- **Remove key** in the same dialog forgets it, and so does signing out. When Google refuses a saved
+  key or it reaches its limit, the message offers **Replace key**.
 
 ### What the assistant sends
 
@@ -1524,6 +1550,8 @@ As a guest, **Not saved** means the browser storage is full or blocked; use **Sa
 - Imported model files are never uploaded. They stay in this browser; a workspace keeps only the
   model's name, and no preview image is taken while a figure shows an imported model.
 - **Rendering quality** is kept in this browser only.
+- An own Gemini key for the assistant stays in this browser (this tab only, unless you turn on
+  **Remember on this device**); Artikin's server uses it for your request and never stores it.
 - The editor uses no analytics or advertising trackers. Signing in sets a cookie that keeps you
   signed in.
 

@@ -10,6 +10,7 @@ import {
   AppError,
   AssistantBusyError,
   AssistantNotConfiguredError,
+  AssistantOwnKeyError,
   AssistantProviderError,
   AssistantTimeoutError,
   ValidationError,
@@ -20,9 +21,10 @@ import { type LoadedGuide, answerFromGuide, loadGuide } from "./guide";
 import { validateAssistantImage } from "./image";
 import { InvalidModelOutputError } from "./json";
 import { LlmChainError } from "./llm";
+import { ownKeyChains } from "./own-key";
 import { readPoseFromImage } from "./pose-agent";
 import { screenRequest } from "./prefilter";
-import { consumeAssistantQuota, readAssistantUsage } from "./quota";
+import { consumeAssistantQuota, consumeOwnKeyQuota, readAssistantUsage } from "./quota";
 import { guessLanguage, runSupervisor } from "./supervisor";
 
 /**
@@ -30,8 +32,10 @@ import { guessLanguage, runSupervisor } from "./supervisor";
  * 0; a blocked request costs no model call and no quota) → count the chat quota → supervisor
  * (layer 1) → guide agent (layer 2) or pose agent (layer 3, after counting the pose quota). Every
  * reply that no agent writes is a fixed text (`ASSISTANT_REPLIES`), so injected text never reaches
- * the user through a refusal. Refusals are logged by reason code only. Nothing is stored except
- * the daily counters; images and messages only pass through to the configured AI provider.
+ * the user through a refusal. Refusals are logged by reason code only. With the user's own key
+ * (`ownKey`) only the chains' Gemini models run, with that key, counted under the own-key cap
+ * instead of the free counters. Nothing is stored except the daily counters; images and messages
+ * only pass through to the configured AI provider.
  */
 
 /** No model call starts later than this after the request began (the route allows 60 s). */
@@ -87,10 +91,11 @@ export function parseAssistantRequest(body: unknown): AssistantRequest {
   throw new ValidationError(first ? `Invalid ${first.path || "request"}: ${first.message}` : "Invalid request.", issues);
 }
 
-/** Maps model-chain failures to the API's error responses. */
-export function toAssistantError(error: unknown, route: AssistantRoute = "pose"): unknown {
+/** Maps model-chain failures to the API's error responses (`ownKey`: the chain used the user's key). */
+export function toAssistantError(error: unknown, route: AssistantRoute = "pose", ownKey = false): unknown {
   if (error instanceof LlmChainError) {
-    if (error.kind === "busy") return new AssistantBusyError(error.retryAfterSeconds);
+    if (ownKey && error.authFailed) return new AssistantOwnKeyError("rejected");
+    if (error.kind === "busy") return new AssistantBusyError(error.retryAfterSeconds, ownKey);
     if (error.kind === "timeout") return new AssistantTimeoutError();
     return new AssistantProviderError();
   }
@@ -108,6 +113,8 @@ export interface AssistantServiceDeps {
   loadGuide?: () => Promise<LoadedGuide>;
   /** Told why a request was refused, e.g. `prefilter:en-ignore-instructions` (E2E builds expose it). */
   onRefusal?: (reason: string) => void;
+  /** The user's own Gemini key for this request only (`X-Artikin-AI-Key`; never stored or logged). */
+  ownKey?: string;
 }
 
 /** Logs a refusal by its reason code only, never the message. */
@@ -119,17 +126,26 @@ function refusalLogger(deps: AssistantServiceDeps): (reason: string) => void {
 }
 
 export async function askAssistant(userId: string, body: unknown, deps: AssistantServiceDeps): Promise<AssistantResponse> {
-  const { config } = deps;
+  const { config, ownKey } = deps;
   if (!config.enabled) throw new AssistantNotConfiguredError();
   const request = parseAssistantRequest(body);
+  // With the user's own key only the Gemini models run, with that key (never the site's keys).
+  const chains = ownKey ? ownKeyChains(config, ownKey) : config.chains;
+  if (ownKey && (!config.ownKeyEnabled || chains.supervisor.length === 0 || chains.guide.length === 0)) {
+    throw new AssistantNotConfiguredError("Using your own key isn't set up on this site.");
+  }
+  const poseEnabled = ownKey ? chains.vision.length > 0 : config.poseEnabled;
   const image = request.image ? validateAssistantImage(request.image) : undefined;
-  if (image && !config.poseEnabled) {
+  if (image && !poseEnabled) {
     throw new AssistantNotConfiguredError("Reading poses from photos isn't set up on this server.");
   }
 
   const now = deps.now ?? Date.now;
   const refuse = refusalLogger(deps);
   const usageNow = async () => readAssistantUsage(deps.db, userId, config.limits, new Date(now()));
+  // Requests with the user's own key never touch the free counters (user or site).
+  const consume = (kind: "chat" | "pose") =>
+    (ownKey ? consumeOwnKeyQuota : consumeAssistantQuota)(deps.db, { userId, kind, limits: config.limits, now: new Date(now()) });
   const canned = async (route: AssistantRoute, key: AssistantReplyKey, language: string): Promise<AssistantResponse> => ({
     route,
     reply: cannedReply(key, language),
@@ -152,15 +168,15 @@ export async function askAssistant(userId: string, body: unknown, deps: Assistan
   const started = now();
   const deadline = started + ASSISTANT_DEADLINE_MS;
   const llm = { ...(deps.fetch ? { fetch: deps.fetch } : {}), now, deadline };
-  await consumeAssistantQuota(deps.db, { userId, kind: "chat", limits: config.limits, now: new Date(started) });
+  await consume("chat");
 
   // Layer 1: only usage questions and photo → pose get through.
   const decision = await runSupervisor(
-    config.chains.supervisor,
-    { message: screened.message, hasImage: image !== undefined, history: screened.history, photoReading: config.poseEnabled },
+    chains.supervisor,
+    { message: screened.message, hasImage: image !== undefined, history: screened.history, photoReading: poseEnabled },
     { ...llm, deadline: Math.min(deadline, started + SUPERVISOR_BUDGET_MS) },
   ).catch((error: unknown) => {
-    throw toAssistantError(error, "guide");
+    throw toAssistantError(error, "guide", ownKey !== undefined);
   });
   const language = decision.language;
   if (decision.route === "unsupported") {
@@ -168,16 +184,16 @@ export async function askAssistant(userId: string, body: unknown, deps: Assistan
     return canned("unsupported", "unsupported", language);
   }
   if (decision.route === "pose" && !image) {
-    return canned("pose", config.poseEnabled ? "attachPhoto" : "photoReadingOff", language);
+    return canned("pose", poseEnabled ? "attachPhoto" : "photoReadingOff", language);
   }
 
   const canary = createCanary();
   try {
     if (decision.route === "pose" && image) {
       // Layer 3: the note is data; "no person" and unusable descriptions get fixed texts.
-      await consumeAssistantQuota(deps.db, { userId, kind: "pose", limits: config.limits, now: new Date(now()) });
+      await consume("pose");
       const reading = await readPoseFromImage(
-        config.chains.vision,
+        chains.vision,
         { image, message: screened.message, language },
         { ...llm, canary },
       );
@@ -202,7 +218,7 @@ export async function askAssistant(userId: string, body: unknown, deps: Assistan
     }
     // Layer 2: history and question as data, a status, and the canary check.
     const answer = await answerFromGuide(
-      config.chains.guide,
+      chains.guide,
       guide,
       {
         message: screened.message,
@@ -220,7 +236,7 @@ export async function askAssistant(userId: string, body: unknown, deps: Assistan
     if (!answer.reply) return await canned("guide", "notCovered", language);
     return { route: "guide", reply: answer.reply, language, usage: await usageNow() };
   } catch (error) {
-    const mapped = toAssistantError(error, decision.route);
+    const mapped = toAssistantError(error, decision.route, ownKey !== undefined);
     if (mapped instanceof AppError) throw mapped;
     throw error;
   }

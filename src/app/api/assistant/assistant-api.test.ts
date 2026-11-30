@@ -39,6 +39,7 @@ vi.mock("@/server/assistant/guide", async (importOriginal) => {
 // E2E builds honor the simulated country header (region.ts reads this when it is imported).
 vi.stubEnv("NEXT_PUBLIC_E2E", "1");
 const route = await import("./route");
+const keyCheckRoute = await import("./key-check/route");
 const { resetAssistantConfigForTests } = await import("@/server/assistant/config");
 
 const ORIGIN = "http://localhost:3005";
@@ -216,6 +217,33 @@ describe("/api/assistant route handlers", () => {
     expect(await response.json()).toMatchObject({ route: "unsupported", reply: ASSISTANT_REPLIES.unsupported.en, usage: { chat: { used: 0 } } });
     expect(response.headers.get("x-artikin-refusal")).toBe("prefilter:en-ignore-instructions");
     expect(calls).toHaveLength(0);
+  });
+
+  it("rejects a malformed own key before anything is counted or called", async () => {
+    const calls = provider();
+    const response = await post({ message: "How do I lock the pose?" }, { "x-artikin-ai-key": "not a key" });
+    expect(response.status).toBe(400);
+    expect(await errorOf(response)).toMatchObject({ code: "AI_USER_KEY_INVALID", details: { reason: "format" } });
+    expect(calls).toHaveLength(0);
+    expect(await (await get()).json()).toMatchObject({ usage: { chat: { used: 0 } } });
+  });
+
+  it("checks an own key only for signed-in users, as JSON, when the chains have Gemini models", async () => {
+    const OWN_KEY = "test-own-key-0123456789abcdefghijklmnopqrstuvw";
+    const check = (headers: Record<string, string> = { "content-type": "application/json", "x-artikin-ai-key": OWN_KEY }, body = "{}") =>
+      keyCheckRoute.POST(new Request(`${ORIGIN}/api/assistant/key-check`, { method: "POST", headers, body }), { params: Promise.resolve({}) });
+    const fetch = vi.fn(async () => Response.json({ data: [] }));
+    vi.stubGlobal("fetch", fetch);
+
+    expect(await errorOf(await check())).toMatchObject({ code: "AI_NOT_CONFIGURED" });
+    configure({ ...MOCK_ENV, AI_SUPERVISOR_MODELS: "custom:router,gemini:own", AI_GUIDE_MODELS: "custom:guide,gemini:own", AI_GEMINI_BASE_URL: "http://localhost:3999/v1" });
+    expect(await (await check()).json()).toEqual({ ok: true, limited: false });
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect((await check({ "content-type": "application/json" })).status).toBe(400);
+    expect((await check({ "content-type": "text/plain", "x-artikin-ai-key": OWN_KEY }, "")).status).toBe(400);
+    state.userId = null;
+    expect((await check()).status).toBe(401);
+    expect(fetch).toHaveBeenCalledTimes(1);
   });
 
   it("reads a pose from a photo and counts it", async () => {

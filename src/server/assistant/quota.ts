@@ -6,7 +6,7 @@ import type { AssistantUsage } from "@/features/assistant/contract";
 import type { Database } from "@/lib/db";
 import { aiUsage } from "@/lib/db/schema";
 
-import { AssistantQuotaError, type AssistantQuotaKind } from "../errors";
+import { AssistantKeyCheckLimitError, AssistantQuotaError, type AssistantQuotaKind } from "../errors";
 import type { AssistantLimits } from "./config";
 
 /**
@@ -14,15 +14,29 @@ import type { AssistantLimits } from "./config";
  * (ARCHITECTURE §9.13). One transaction increments the user's and the global counter with
  * `INSERT … ON CONFLICT … DO UPDATE SET count = count + 1 WHERE count < limit RETURNING count`:
  * no row comes back at the limit, and a refused global increment rolls the user's back. Row locks
- * of the upsert serialize concurrent requests, so a limit is never exceeded.
+ * of the upsert serialize concurrent requests, so a limit is never exceeded. Requests with the
+ * user's own key count only under `own-key:user:<id>` (never the free counters), and key checks
+ * under one scope per UTC hour; both reuse the `chat` / `pose` kinds, so the table is unchanged.
  * Manual prune: `DELETE FROM ai_usage WHERE day < current_date - 30;`
  */
 
 export const GLOBAL_USAGE_SCOPE = "global";
+/** Key checks a user may run per UTC hour. */
+export const KEY_CHECKS_PER_HOUR = 10;
 
 /** Users' counters are `user:<id>`, so no user id can collide with `global`. */
 export function userUsageScope(userId: string): string {
   return `user:${userId}`;
+}
+
+/** The user's counters for requests made with their own key. */
+export function ownKeyUsageScope(userId: string): string {
+  return `own-key:user:${userId}`;
+}
+
+/** The user's key checks in one UTC hour (`HH`). */
+export function keyCheckScope(userId: string, now: Date): string {
+  return `key-check:${now.toISOString().slice(11, 13)}:user:${userId}`;
 }
 
 /** `YYYY-MM-DD` of the UTC day. */
@@ -69,6 +83,28 @@ export async function consumeAssistantQuota(db: Database, input: ConsumeQuotaInp
     if (used === null) throw new AssistantQuotaError(input.kind, "user", resetsAt);
     const global = await increment(tx, GLOBAL_USAGE_SCOPE, input.kind, day, input.limits.global[input.kind]);
     if (global === null) throw new AssistantQuotaError(input.kind, "global", resetsAt);
+    return used;
+  });
+}
+
+/** Counts one use of the user's own key (the free counters stay untouched); 429 at the own-key cap. */
+export async function consumeOwnKeyQuota(db: Database, input: ConsumeQuotaInput): Promise<number> {
+  const now = input.now ?? new Date();
+  return db.transaction(async (tx) => {
+    const used = await increment(tx, ownKeyUsageScope(input.userId), input.kind, utcDay(now), input.limits.ownKey[input.kind]);
+    if (used === null) throw new AssistantQuotaError(input.kind, "own-key", nextUtcMidnight(now));
+    return used;
+  });
+}
+
+/** Counts one key check; throws `AssistantKeyCheckLimitError` (429) after `KEY_CHECKS_PER_HOUR` in this UTC hour. */
+export async function consumeKeyCheck(db: Database, userId: string, now = new Date()): Promise<number> {
+  return db.transaction(async (tx) => {
+    const used = await increment(tx, keyCheckScope(userId, now), "chat", utcDay(now), KEY_CHECKS_PER_HOUR);
+    if (used === null) {
+      const nextHour = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), now.getUTCHours() + 1));
+      throw new AssistantKeyCheckLimitError(nextHour.toISOString());
+    }
     return used;
   });
 }

@@ -4,9 +4,20 @@ import { aiUsage } from "@/lib/db/schema";
 import { createTestDb, type TestDatabase } from "@/lib/db/test-utils";
 
 import type { AssistantLimits } from "./config";
-import { GLOBAL_USAGE_SCOPE, consumeAssistantQuota, nextUtcMidnight, readAssistantUsage, userUsageScope, utcDay } from "./quota";
+import {
+  GLOBAL_USAGE_SCOPE,
+  KEY_CHECKS_PER_HOUR,
+  consumeAssistantQuota,
+  consumeKeyCheck,
+  consumeOwnKeyQuota,
+  nextUtcMidnight,
+  ownKeyUsageScope,
+  readAssistantUsage,
+  userUsageScope,
+  utcDay,
+} from "./quota";
 
-const LIMITS: AssistantLimits = { user: { chat: 3, pose: 1 }, global: { chat: 5, pose: 10 } };
+const LIMITS: AssistantLimits = { user: { chat: 3, pose: 1 }, global: { chat: 5, pose: 10 }, ownKey: { chat: 2, pose: 1 } };
 const NOW = new Date("2026-11-30T23:59:30.000Z");
 
 describe("assistant quotas", () => {
@@ -68,9 +79,33 @@ describe("assistant quotas", () => {
   });
 
   it("never exceeds a limit under concurrent requests", async () => {
-    const limits: AssistantLimits = { user: { chat: 5, pose: 1 }, global: { chat: 100, pose: 1 } };
+    const limits: AssistantLimits = { user: { chat: 5, pose: 1 }, global: { chat: 100, pose: 1 }, ownKey: { chat: 1, pose: 1 } };
     const results = await Promise.allSettled(Array.from({ length: 20 }, () => consume("busy", "chat", NOW, limits)));
     expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(5);
     expect((await readAssistantUsage(testDb.db, "busy", limits, NOW)).chat.used).toBe(5);
+  });
+
+  it("counts requests with the user's own key under their own cap, never on the free counters", async () => {
+    const consumeOwn = () => consumeOwnKeyQuota(testDb.db, { userId: "ana", kind: "chat", limits: LIMITS, now: NOW });
+    await expect(consumeOwn()).resolves.toBe(1);
+    await expect(consumeOwn()).resolves.toBe(2);
+    await expect(consumeOwn()).rejects.toMatchObject({
+      status: 429,
+      code: "AI_QUOTA_REACHED",
+      details: { kind: "chat", scope: "own-key", resetsAt: "2026-12-01T00:00:00.000Z" },
+    });
+    expect((await readAssistantUsage(testDb.db, "ana", LIMITS, NOW)).chat.used).toBe(0);
+    expect((await testDb.db.select().from(aiUsage)).map((row) => row.scope)).toEqual([ownKeyUsageScope("ana")]);
+  });
+
+  it("allows a limited number of key checks per user and UTC hour", async () => {
+    for (let count = 1; count <= KEY_CHECKS_PER_HOUR; count += 1) await expect(consumeKeyCheck(testDb.db, "ana", NOW)).resolves.toBe(count);
+    await expect(consumeKeyCheck(testDb.db, "ana", NOW)).rejects.toMatchObject({
+      status: 429,
+      code: "AI_KEY_CHECK_LIMIT",
+      details: { resetsAt: "2026-12-01T00:00:00.000Z" },
+    });
+    await expect(consumeKeyCheck(testDb.db, "bob", NOW)).resolves.toBe(1);
+    await expect(consumeKeyCheck(testDb.db, "ana", new Date("2026-12-01T00:00:01.000Z"))).resolves.toBe(1);
   });
 });

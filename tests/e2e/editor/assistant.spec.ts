@@ -8,7 +8,7 @@ import { ASSISTANT_REPLIES } from "@/features/assistant/replies";
 import { requireFeatures } from "../fixtures/features";
 import { expect, test } from "../fixtures/test";
 import { axeViolations } from "../helpers/a11y";
-import { MOCK_T_POSE, NOT_CONFIGURED_REASON, assistantConfigured } from "../helpers/assistant";
+import { MOCK_T_POSE, NOT_CONFIGURED_REASON, OWN_KEYS, assistantConfigured } from "../helpers/assistant";
 import { PROJECT_ROOT } from "../helpers/project-files";
 
 /**
@@ -258,6 +258,45 @@ test.describe("AI assistant in the editor — signed in", () => {
       { role: "user", text: "How do I lock the pose?" },
       { role: "assistant", text: expect.stringContaining("From the guide") },
     ]);
+  });
+
+  test("AST-23 when the free messages run out, the user's own Gemini key keeps the assistant going; Remove key forgets it @p0", async ({ page, editor, signedInPage, consoleGuard }, testInfo) => {
+    // The used-up free quota answers 429 on purpose; the browser logs that response.
+    consoleGuard.allow(/status of 429/);
+    const { api } = signedInPage;
+    const { usage } = (await (await api.raw("GET", "/api/assistant")).json()) as { usage: { chat: { used: number; limit: number } } };
+    test.skip(usage.chat.limit > 10, "Set AI_USER_DAILY_CHAT_LIMIT to 10 or less for this check (TEST_PLAN §4.24)");
+    for (let used = usage.chat.used; used < usage.chat.limit; used += 1) await api.raw("POST", "/api/assistant", { data: { message: "hello" } });
+
+    await editor.openGuest();
+    await openAssistant(page);
+    if ((await page.getByTestId("assistant-own-key").count()) === 0) test.skip(true, "This build offers no own keys (no Gemini model in its chains)");
+    const input = page.getByTestId("assistant-input");
+    await input.fill("How do I lock the pose?");
+    await input.press("Enter");
+    const error = page.getByTestId("assistant-error");
+    await expect(error).toHaveAttribute("data-code", "AI_QUOTA_REACHED");
+    await error.getByTestId("assistant-use-own-key").click();
+
+    const dialog = page.getByTestId("assistant-own-key-dialog");
+    await expect(dialog).toContainText("Artikin never stores it");
+    await expect(dialog.getByTestId("assistant-own-key-input")).toBeFocused();
+    await shot(page, "own-key-dialog");
+    expect(await axeViolations(page, testInfo, "own key dialog")).toEqual([]);
+    await dialog.getByTestId("assistant-own-key-input").fill(OWN_KEYS.valid);
+    await dialog.getByTestId("assistant-own-key-save").click();
+    await expect(dialog).toBeHidden();
+    await expect(page.getByTestId("assistant-usage")).toHaveText(`Using your Gemini key ••••${OWN_KEYS.valid.slice(-4)}`);
+
+    await page.getByTestId("assistant-retry").click();
+    await expect(page.locator('[data-testid="assistant-message"][data-route="guide"]')).toContainText("From the guide (your key)");
+    await shot(page, "own-key-answer");
+    expect(await page.evaluate(() => [sessionStorage.getItem("artikin:assistant-own-key:v1") !== null, localStorage.getItem("artikin:assistant-own-key:v1")])).toEqual([true, null]);
+
+    await page.getByTestId("assistant-own-key").click();
+    await page.getByTestId("assistant-own-key-remove").click();
+    await expect(page.getByTestId("assistant-usage")).not.toContainText("Gemini key");
+    expect(await page.evaluate(() => [sessionStorage.getItem("artikin:assistant-own-key:v1"), localStorage.getItem("artikin:assistant-own-key:v1")])).toEqual([null, null]);
   });
 });
 

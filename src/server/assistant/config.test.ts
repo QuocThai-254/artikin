@@ -24,8 +24,8 @@ describe("parseModelChain", () => {
 describe("readAssistantConfig", () => {
   it("is disabled and invisible without any key", () => {
     const config = readAssistantConfig({});
-    expect(config).toMatchObject({ enabled: false, poseEnabled: false, limits: DEFAULT_ASSISTANT_LIMITS, regionRestriction: true });
-    expect(availabilityOf(config)).toEqual({ enabled: false, pose: false, providers: [] });
+    expect(config).toMatchObject({ enabled: false, poseEnabled: false, limits: DEFAULT_ASSISTANT_LIMITS, regionRestriction: true, ownKeyEnabled: false });
+    expect(availabilityOf(config)).toEqual({ enabled: false, pose: false, providers: [], ownKey: false });
   });
 
   it("keeps only the default-chain models whose provider has a key, in order", () => {
@@ -41,14 +41,30 @@ describe("readAssistantConfig", () => {
       "gemini:gemini-3.6-flash",
       "gemini:gemini-3.5-flash-lite",
     ]);
-    expect(availabilityOf(config)).toEqual({ enabled: true, pose: true, providers: ["Google Gemini", "Groq"] });
+    expect(availabilityOf(config)).toEqual({ enabled: true, pose: true, providers: ["Google Gemini", "Groq"], ownKey: true });
   });
 
   it("enables chat without photo reading when no vision model has a key", () => {
     const config = readAssistantConfig({ GROQ_API_KEY: "q-key" });
     expect(config.enabled).toBe(true);
     expect(config.poseEnabled).toBe(false);
-    expect(availabilityOf(config)).toEqual({ enabled: true, pose: false, providers: ["Groq"] });
+    expect(availabilityOf(config)).toEqual({ enabled: true, pose: false, providers: ["Groq"], ownKey: true });
+  });
+
+  it("keeps the chains' Gemini models for users' own keys, also without a site Gemini key", () => {
+    const config = readAssistantConfig({ GROQ_API_KEY: "q-key", AI_VISION_MODELS: "gemini:eyes,gemini:eyes,openrouter:x" });
+    expect(config.geminiModels).toEqual({
+      supervisor: ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite"],
+      guide: ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite"],
+      vision: ["eyes"],
+    });
+    expect(config.geminiBaseUrl).toBe("https://generativelanguage.googleapis.com/v1beta/openai/");
+    expect(config.ownKeyEnabled).toBe(true);
+    const noGemini = readAssistantConfig({ GROQ_API_KEY: "q", AI_SUPERVISOR_MODELS: "groq:a", AI_GUIDE_MODELS: "groq:a" });
+    expect(noGemini.ownKeyEnabled).toBe(false);
+    // A local mock may stand in for Gemini; other plain-http hosts are ignored.
+    expect(readAssistantConfig({ AI_GEMINI_BASE_URL: "http://localhost:3015/v1" }).geminiBaseUrl).toBe("http://localhost:3015/v1");
+    expect(readAssistantConfig({ AI_GEMINI_BASE_URL: "http://example.com/v1" }).geminiBaseUrl).toMatch(/^https:\/\/generativelanguage/);
   });
 
   it("accepts a custom provider over https or on localhost only", () => {
@@ -75,11 +91,12 @@ describe("readAssistantConfig", () => {
       AI_SUPERVISOR_MODELS: "openrouter:a:free, gemini:b, openrouter:a:free, groq:c",
       AI_USER_DAILY_CHAT_LIMIT: "5",
       AI_GLOBAL_DAILY_POSE_LIMIT: "0",
+      AI_USER_KEY_DAILY_CHAT_LIMIT: "80",
       AI_REGION_RESTRICTION: "OFF",
       BETTER_AUTH_URL: "https://artikin.example.com",
     });
     expect(ids(config.chains.supervisor)).toEqual(["openrouter:a:free", "gemini:b"]);
-    expect(config.limits).toEqual({ user: { chat: 5, pose: 10 }, global: { chat: 400, pose: 0 } });
+    expect(config.limits).toEqual({ user: { chat: 5, pose: 10 }, global: { chat: 400, pose: 0 }, ownKey: { chat: 80, pose: 50 } });
     expect(config.regionRestriction).toBe(false);
     expect(config.chains.supervisor[0]?.provider.headers).toEqual({ "X-Title": "Artikin", "HTTP-Referer": "https://artikin.example.com" });
   });

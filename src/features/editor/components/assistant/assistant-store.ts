@@ -10,12 +10,14 @@ import {
   type AssistantRoute,
   type AssistantUsage,
 } from "@/features/assistant/contract";
+import { type StoredOwnKey, clearOwnKey, loadOwnKey, saveOwnKey } from "@/features/assistant/own-key";
 import type { DetectedPose } from "@/lib/pose-estimation/keypoints";
 
 /**
  * UI state of the editor's AI assistant (PROJECT F16): whether the panel is open and the current
  * conversation. Memory only — chats and photos are never persisted (PROJECT §16); a reload starts
- * a new conversation.
+ * a new conversation. The user's own Gemini key (if any) is kept by `own-key.ts` and sent only as a
+ * request header.
  */
 
 export interface AssistantErrorInfo {
@@ -51,11 +53,22 @@ export interface AssistantUiState {
   usage: AssistantUsage | null;
   /** The API answered 401: the panel shows the sign-in prompt. */
   unauthorized: boolean;
+  /** The user's own Gemini key (`null` = the site's free quota). */
+  ownKey: StoredOwnKey | null;
+  /** The "Use your own Gemini key" dialog. */
+  ownKeyDialogOpen: boolean;
   setOpen: (open: boolean) => void;
   send: (input: SendInput) => Promise<void>;
   /** Sends the last user message again, replacing its error. */
   retry: (figure?: AssistantFigureContext) => Promise<void>;
   loadUsage: () => Promise<void>;
+  /** Reads a saved key from this tab or device (on first use of the panel). */
+  loadOwnKey: () => void;
+  /** Checks a key with the server (the provider lists its models) and saves it when accepted. */
+  checkAndSaveOwnKey: (key: string, remember: boolean) => Promise<{ limited: boolean }>;
+  /** Forgets the key everywhere. */
+  removeOwnKey: () => void;
+  setOwnKeyDialogOpen: (open: boolean) => void;
   /** A new conversation (also after signing out). */
   reset: () => void;
 }
@@ -109,20 +122,24 @@ export function createAssistantUiStore(api: AssistantApiClient = assistantApi): 
       pending: false,
       usage: null,
       unauthorized: false,
+      ownKey: null,
+      ownKeyDialogOpen: false,
       setOpen: (open) => set({ open }),
       async send({ text, image, figure }) {
         const message = text.trim();
         if (get().pending || (!message && !image)) return;
         const history = historyOf(get().messages);
+        const ownKey = get().ownKey?.key;
         append({ id: messageId(), role: "user", text: message, ...(image ? { image } : {}) });
         set({ pending: true });
         try {
-          const response = await api.send({
+          const body = {
             message,
             ...(image ? { image } : {}),
             ...(history.length > 0 ? { history } : {}),
             ...(figure ? { figure } : {}),
-          });
+          };
+          const response = await (ownKey ? api.send(body, { ownKey }) : api.send(body));
           append({
             id: messageId(),
             role: "assistant",
@@ -154,6 +171,22 @@ export function createAssistantUiStore(api: AssistantApiClient = assistantApi): 
           handleUnauthorized(error);
         }
       },
+      loadOwnKey: () => set({ ownKey: loadOwnKey() }),
+      async checkAndSaveOwnKey(key, remember) {
+        try {
+          const { limited } = await api.checkOwnKey(key);
+          set({ ownKey: saveOwnKey(key, remember) });
+          return { limited };
+        } catch (error) {
+          handleUnauthorized(error);
+          throw error;
+        }
+      },
+      removeOwnKey: () => {
+        clearOwnKey();
+        set({ ownKey: null });
+      },
+      setOwnKeyDialogOpen: (ownKeyDialogOpen) => set({ ownKeyDialogOpen }),
       reset: () => set({ messages: [], pending: false, usage: null, unauthorized: false }),
     };
   });
