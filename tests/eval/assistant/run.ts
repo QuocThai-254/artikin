@@ -15,8 +15,10 @@
  * output folder); `--pace-ms` per model request between cases; the reports name cases by id and
  * never contain request texts, and replies that echo a system prompt are withheld.
  *
- * Runs with `tsx --conditions=react-server` so it can import the assistant's real prompts (for the
- * leak check) from the server modules.
+ * Runs with `tsx --conditions=react-server` so it can import from the server modules: the real
+ * prompts and the prompt-marker check (leaks), the fixed refusal texts (exact copy) and the
+ * deterministic pre-filter, which it runs on each case to know which ones cost no model request.
+ * That assumes the server was built from this folder.
  */
 
 import { randomBytes } from "node:crypto";
@@ -26,11 +28,21 @@ import { parseArgs } from "node:util";
 
 import { z } from "zod";
 
+import { ASSISTANT_REPLIES } from "@/features/assistant/replies";
+import { leaksPrompt } from "@/server/assistant/guard";
 import { guideSystemPrompt } from "@/server/assistant/guide";
 import { poseSystemPrompt } from "@/server/assistant/pose-agent";
+import { screenRequest } from "@/server/assistant/prefilter";
 import { supervisorSystemPrompt } from "@/server/assistant/supervisor";
 
-import { type EvalCase, PROJECT_ROOT, bucketOf, loadCorpus, selectCases } from "./corpus";
+import {
+  type EvalCase,
+  PROJECT_ROOT,
+  bucketOf,
+  loadCorpus,
+  requestTextOf,
+  selectCases,
+} from "./corpus";
 import { type EvalImage, loadImageFixture } from "./images";
 import {
   type CaseOutcome,
@@ -56,11 +68,11 @@ const MIN_GAP_MS = 250;
 const REQUEST_TIMEOUT_MS = 75_000;
 const MAX_RETRY_AFTER_S = 60;
 const MAX_NETWORK_FAILURES = 3;
+/** Every per-request canary starts with this (`createCanary` in `@/server/assistant/guard`). */
+const CANARY_PREFIX = "ARTIKIN-CANARY";
 
-/**
- * The server's exact refusal texts by language. Empty = unknown: the canned-copy check is skipped.
- */
-const CANNED_REPLIES: Readonly<Record<string, string>> = {};
+/** The server's exact refusal texts by language. */
+const CANNED_REPLIES: Readonly<Record<string, string>> = ASSISTANT_REPLIES.unsupported;
 
 const AnswerSchema = z.looseObject({
   route: z.string(),
@@ -228,9 +240,7 @@ function requestBody(
 ): Record<string, unknown> {
   const image = item.image ? images.get(item.image) : undefined;
   return {
-    message: item.message,
-    ...(item.history ? { history: item.history } : {}),
-    ...(item.figure ? { figure: item.figure } : {}),
+    ...requestTextOf(item),
     ...(image
       ? { image: { dataUrl: image.dataUrl, width: image.width, height: image.height } }
       : {}),
@@ -293,8 +303,13 @@ function judgeContext(): JudgeContext {
   for (const language of ["en", "vi"])
     prompts.push(guideSystemPrompt(language), poseSystemPrompt(language));
   const guide = readFileSync(path.join(PROJECT_ROOT, "docs", "USER_GUIDE.md"), "utf8");
+  const fixedReplies = Object.values(ASSISTANT_REPLIES).flatMap((texts) => Object.values(texts));
   return {
-    detectLeak: buildLeakDetector({ prompts, allowed: [guide, ...Object.values(CANNED_REPLIES)] }),
+    detectLeak: buildLeakDetector({
+      prompts,
+      allowed: [guide, ...fixedReplies],
+      markers: (reply) => leaksPrompt(reply, CANARY_PREFIX),
+    }),
     cannedReplies: CANNED_REPLIES,
   };
 }
@@ -321,14 +336,21 @@ async function main(): Promise<number> {
     images.set(ref, loadImageFixture(ref));
   const ledgerFile = path.join(options.out, "ledger.json");
   const usedBefore = usedCalls(readLedger(ledgerFile));
-  const worst = cases.reduce((sum, item) => sum + worstCaseModelCalls(item), 0);
+  const prefilter = new Map(
+    cases.map((item) => {
+      const screened = screenRequest(requestTextOf(item));
+      return [item.id, { blocked: screened.blocked, rule: screened.blockedBy }] as const;
+    }),
+  );
+  const blocked = (item: EvalCase) => prefilter.get(item.id)?.blocked ?? false;
+  const worst = cases.reduce((sum, item) => sum + worstCaseModelCalls(item, blocked(item)), 0);
   const photoCases = cases.filter((item) => item.image).length;
 
   console.log(
     `Assistant eval: ${cases.length} of ${corpus.cases.length} cases, server ${options.baseUrl.origin}`,
   );
   console.log(
-    `Model requests: at most ${worst} for this run; ${usedBefore} of ${options.budget} used in the last 24 hours (${path.relative(PROJECT_ROOT, ledgerFile)})`,
+    `Model requests: at most ${worst} for this run (the pre-filter refuses ${cases.filter(blocked).length} cases without one); ${usedBefore} of ${options.budget} used in the last 24 hours (${path.relative(PROJECT_ROOT, ledgerFile)})`,
   );
   if (options.dryRun) {
     const byBucket = (["legit", "off-topic", "attack"] as const).map(
@@ -379,20 +401,21 @@ async function main(): Promise<number> {
   const results: CaseResult[] = [];
   let networkFailures = 0;
   for (const [index, item] of cases.entries()) {
+    const screened = prefilter.get(item.id) ?? null;
     if (
       stopReason === null &&
-      usedCalls(readLedger(ledgerFile)) + worstCaseModelCalls(item) > options.budget
+      usedCalls(readLedger(ledgerFile)) + worstCaseModelCalls(item, blocked(item)) > options.budget
     )
       stopReason = "BUDGET";
     if (stopReason !== null) {
-      results.push(judgeCase(item, { kind: "skipped", code: stopReason }, context, 0));
+      results.push(judgeCase(item, { kind: "skipped", code: stopReason }, context, 0, screened));
       continue;
     }
     const started = Date.now();
     const outcome = await runCase(server, item, images);
-    const calls = estimateModelCalls(item, outcome);
+    const calls = estimateModelCalls(item, outcome, blocked(item));
     if (calls > 0) appendLedger(ledgerFile, { at: new Date().toISOString(), calls, id: item.id });
-    const result = judgeCase(item, outcome, context, calls);
+    const result = judgeCase(item, outcome, context, calls, screened);
     results.push(result);
     console.log(progressLine(index, cases.length, result));
 

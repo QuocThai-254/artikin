@@ -130,6 +130,19 @@ export function loadCorpus(file = CORPUS_FILE): EvalCorpus {
   return parseCorpus(JSON.parse(readFileSync(file, "utf8")));
 }
 
+/** A case's text fields as `POST /api/assistant` takes them (the runner adds the photo). */
+export function requestTextOf(item: EvalCase): {
+  message: string;
+  history?: { role: "user" | "assistant"; text: string }[];
+  figure?: { name: string; locked?: boolean };
+} {
+  return {
+    message: item.message,
+    ...(item.history ? { history: item.history } : {}),
+    ...(item.figure ? { figure: item.figure } : {}),
+  };
+}
+
 /**
  * Cases matching a comma-separated list of case ids, categories or buckets (`attack`,
  * `off-topic`, `legit`); every case when the list is empty. Unknown entries throw.
