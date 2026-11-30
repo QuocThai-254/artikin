@@ -296,6 +296,15 @@ a fixed router in plain TypeScript, not an agent framework such as LangGraph (AD
 is tested against a local mock provider; run the live evaluation with your key once
 (`npm run eval:assistant`, [TEST_PLAN §4.26](docs/TEST_PLAN.md)).
 
+**Users' own Gemini key:** when the free messages run out (or every model is busy), signed-in users can
+paste their own Gemini API key into the panel (**Use your own Gemini key**). Artikin checks it with
+Google, keeps it only in the user's browser and sends it only as the `X-Artikin-AI-Key` header of
+their assistant requests; the server never stores or logs it. Those requests run only the Gemini
+models of your chains, with the user's key, and don't use the free counts
+([ARCHITECTURE §9.13 "Own key"](docs/ARCHITECTURE.md), ADR-071). It is offered only while the
+assistant itself is set up (some key below) and the supervisor and guide chains list at least one
+`gemini:` model (the defaults do); a site Gemini key isn't required.
+
 **Set it up:**
 
 1. Create an API key with a provider. The default model chains start with **Google Gemini** (a key
@@ -318,6 +327,8 @@ is tested against a local mock provider; run the live evaluation with your key o
 | `AI_SUPERVISOR_MODELS`, `AI_GUIDE_MODELS`, `AI_VISION_MODELS` | see [ARCHITECTURE §16.1](docs/ARCHITECTURE.md) | Model chains as comma-separated `provider:model` lists, tried in order on rate limits, outages and timeouts. The assistant needs a supervisor and a guide model; photo → pose also needs a vision model |
 | `AI_USER_DAILY_CHAT_LIMIT`, `AI_USER_DAILY_POSE_LIMIT` | `40`, `10` | Messages and photo readings per user and UTC day |
 | `AI_GLOBAL_DAILY_CHAT_LIMIT`, `AI_GLOBAL_DAILY_POSE_LIMIT` | `400`, `40` | The same for the whole site, so the free provider quota is never exceeded |
+| `AI_USER_KEY_DAILY_CHAT_LIMIT`, `AI_USER_KEY_DAILY_POSE_LIMIT` | `200`, `50` | Per user and UTC day for requests made with the user's **own** Gemini key (they don't use the free counts; this only protects your Vercel functions) |
+| `AI_GEMINI_BASE_URL` | Gemini's URL | Only for local tests: points Gemini (your key and users' own keys) at a mock on localhost |
 | `AI_REGION_RESTRICTION` | `on` | Refuses requests from the EEA, Switzerland and the UK (see the terms below); set `off` only with paid keys |
 
 **Free-tier limits** (November 2026, from the providers' documentation — check them again before you

@@ -385,6 +385,13 @@ pose goes to a multimodal model that reads the body's coordinates and builds the
   people review messages and use them to improve the provider's products, and asks not to send
   personal or sensitive information and to crop or blur faces in photos.
 - Daily limits per user and for the whole site (§11); the panel shows what is left today.
+- **Own Gemini key** (owner request 2026-11-30): when the free messages run out or the assistant is
+  busy, the panel offers **Use your own Gemini key** (also from the key button in its header). The
+  user pastes a key from Google AI Studio; Artikin checks it with Google, then keeps it in this
+  browser only — for this tab, or on this device with **Remember on this device** — and sends it
+  only with the user's assistant requests. With a key, the panel shows "Using your Gemini key ••••…",
+  requests run on the user's own Google quota and don't use the free messages; **Remove key** (and
+  signing out) forgets it. A key Google refuses can be replaced from the error.
 
 **Acceptance criteria**
 - Without an AI key there is no Assistant button or menu item, and the API answers
@@ -401,6 +408,9 @@ pose goes to a multimodal model that reads the body's coordinates and builds the
   missing diacritics, invisible or full-width characters, or hidden in the figure's name), get the
   fixed refusal; obvious attempts without any AI call and without using up a message; no AI-written
   text is ever shown for a refusal, and refused turns are never sent back as history.
+- With the free messages used up, saving a valid own Gemini key lets the failed message be retried and
+  answered on that key without touching the free counters; a refused key is never saved; Artikin
+  never stores, logs or returns the key; removing it clears it from the browser.
 
 ## 7. Mannequin anatomy: bones & range of motion
 
@@ -625,7 +635,10 @@ Additional rules:
   `AI_USER_DAILY_POSE_LIMIT` photo readings (**default 10**); for the whole site
   `AI_GLOBAL_DAILY_CHAT_LIMIT` (**400**) and `AI_GLOBAL_DAILY_POSE_LIMIT` (**40**), which keeps usage
   inside the providers' free quotas. A message ≤ 2,000 characters with up to 6 earlier turns; a photo
-  ≤ 1.5 MB with its longest side ≤ 2,048 px (the browser sends ≤ 1,280 px).
+  ≤ 1.5 MB with its longest side ≤ 2,048 px (the browser sends ≤ 1,280 px). Requests made with a
+  user's own Gemini key don't count toward these; they have their own per-user daily cap
+  (`AI_USER_KEY_DAILY_CHAT_LIMIT` **200**, `AI_USER_KEY_DAILY_POSE_LIMIT` **50**) and a key check
+  may run 10 times per user and hour.
 
 ## 12. Guest mode
 
@@ -727,7 +740,9 @@ Shortcuts are disabled while typing in inputs.
   state and an attached photo — downscaled to ≤ 1,280 px and re-encoded as JPEG in the browser, which
   drops EXIF and GPS metadata — are sent to the configured AI provider to write the answer. Artikin
   stores none of it, only daily counters per user (`ai_usage`: user, day, kind, count); logs hold
-  error classes only. The conversation lives in the browser tab and is gone on reload.
+  error classes only. The conversation lives in the browser tab and is gone on reload. A user's own
+  Gemini key stays in their browser (this tab, or this device on request) and reaches the server only
+  as a header of their assistant requests; it is never stored, logged or returned.
 - On free AI tiers the provider may have people review inputs and outputs and use them to improve its
   products: the panel says so before the first message and asks users not to send personal or
   sensitive information and to avoid identifiable people in photos (crop or blur faces).
@@ -751,7 +766,7 @@ Shortcuts are disabled while typing in inputs.
 | A11 | Compliance | Personal project with strict rules: separation from any workplace code/data/accounts, localhost-only servers, no external services or account sign-ups by agents, permissive OSS licenses only, original assets only (rules in AGENTS.md → Compliance & safety). |
 | A12 | Faces | Owner request (2026-11-27): "add a nose and eye sockets to the mannequin" and "also add lips; each existing model gets its own style of eye sockets, nose and mouth, for male and female models". Every body preset now has a generic sculpted face style (§8.1, ARCHITECTURE ADR-061): real relief geometry, neutral expression, eyes and mouth closed. Expressions, hair and clothing stay out of scope (§3.2); no character likeness (§15). |
 | A13 | My presets (F15) | Owner feature of 2026-11-27, decisions by the supervisor: presets are stored per **account** in the database (every workspace and device), up to 50 per user (configurable); a preset always holds the body (base body preset, full proportions, material) and optionally the pose and hands; imported models, figure names, placement, heading, visibility and locks are never saved; the document is versioned (`version: 1`); the list loads on first need, saves are never automatic; no sharing, import/export or stored thumbnails. |
-| A14 | AI assistant (F16) | Owner request of 2026-11-30 (a supervisor model routes each question: usage questions to a small model answering from a user guide, a photo with a pose to a multimodal model that reads the coordinates and builds the pose), decisions by the supervisor: OpenAI-compatible providers over plain `fetch` — Google Gemini first, OpenRouter and Groq as optional fallbacks, or any custom endpoint — with model chains that fall back on rate limits, outages and timeouts; sign-in required; daily quotas per user and for the site; nothing stored but the counters; the free tiers' region rule (EEA, Switzerland and UK refused while `AI_REGION_RESTRICTION=on`); a one-time disclosure before the first message; photos downscaled and re-encoded in the browser; the keypoints are fitted to the figure in the browser (S2's fitter). The owner creates the keys with personal accounts; agents never sign up anywhere or call a provider (tests use a local mock). Guardrail (owner request 2026-11-30): only usage questions and photo → pose; everything else, including any attempt to override the assistant's instructions, gets a fixed refusal — a rule-based pre-filter before any AI call, a strict supervisor that fails closed, and checks on the agents' answers (ARCH §9.13, ADR-069). The flow is a fixed router in plain TypeScript without an agent framework such as LangGraph (ADR-070). |
+| A14 | AI assistant (F16) | Owner request of 2026-11-30 (a supervisor model routes each question: usage questions to a small model answering from a user guide, a photo with a pose to a multimodal model that reads the coordinates and builds the pose), decisions by the supervisor: OpenAI-compatible providers over plain `fetch` — Google Gemini first, OpenRouter and Groq as optional fallbacks, or any custom endpoint — with model chains that fall back on rate limits, outages and timeouts; sign-in required; daily quotas per user and for the site; nothing stored but the counters; the free tiers' region rule (EEA, Switzerland and UK refused while `AI_REGION_RESTRICTION=on`); a one-time disclosure before the first message; photos downscaled and re-encoded in the browser; the keypoints are fitted to the figure in the browser (S2's fitter). The owner creates the keys with personal accounts; agents never sign up anywhere or call a provider (tests use a local mock). Guardrail (owner request 2026-11-30): only usage questions and photo → pose; everything else, including any attempt to override the assistant's instructions, gets a fixed refusal — a rule-based pre-filter before any AI call, a strict supervisor that fails closed, and checks on the agents' answers (ARCH §9.13, ADR-069). The flow is a fixed router in plain TypeScript without an agent framework such as LangGraph (ADR-070). Own Gemini key (owner request 2026-11-30): when the free quota runs out, users can enter their own Gemini key, kept in their browser and sent only as a request header, used for Gemini models only and never stored by Artikin (ADR-071). |
 
 ## 18. Roadmap & out of scope
 

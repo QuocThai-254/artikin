@@ -1579,7 +1579,7 @@ photo into a pose — nothing else. A deterministic **pre-filter** and a **super
 those two kinds of request, for the **guide agent** and the **pose agent**; everything else gets a
 fixed refusal (see *Guardrails*). The flow is a fixed router in plain TypeScript, without an agent
 framework (see *Orchestration*). Every model is reached through one OpenAI-compatible client, so any
-provider with a Chat Completions endpoint works. Off without a key (ADR-064…070).
+provider with a Chat Completions endpoint works. Off without a key (ADR-064…071).
 
 ```mermaid
 sequenceDiagram
@@ -1633,10 +1633,11 @@ sequenceDiagram
 | `server/assistant/supervisor.ts` | The routing call (layer 1), its fail-closed and heuristic fallbacks, `guessLanguage` |
 | `server/assistant/guide-index.ts`, `guide.ts` | Guide parsing, BM25 ranking, excerpt budget (pure); loading the bundled file and the guide call (layer 2) |
 | `server/assistant/pose-agent.ts` | Vision prompt from S2's `KEYPOINT_DESCRIPTIONS`, conversion to `DetectedPose`, description sanitizer (layer 3) |
-| `server/assistant/quota.ts`, `image.ts`, `region.ts` | Daily counters, photo validation, region rule |
+| `server/assistant/quota.ts`, `image.ts`, `region.ts` | Daily counters (free, own-key, key checks), photo validation, region rule |
+| `server/assistant/own-key.ts`, `app/api/assistant/key-check/route.ts` | The user's own Gemini key: header parsing, Gemini-only chains with that key, the key check |
 | `server/assistant/service.ts`, `app/api/assistant/route.ts` | Orchestration and HTTP (`maxDuration = 60`) |
-| `features/assistant/` | Client-safe contract and limits, the fixed replies (`replies.ts`), API client, availability context, consent storage, image pipeline |
-| `features/editor/components/assistant/` | Toolbar entries, panel, UI store (memory only), safe Markdown renderer, photo overlay, pose result and the fitter adapter `apply-detected-pose.ts` |
+| `features/assistant/` | Client-safe contract and limits, the fixed replies (`replies.ts`), API client, availability context, consent storage, own-key storage (`own-key.ts`), image pipeline |
+| `features/editor/components/assistant/` | Toolbar entries, panel, own-key dialog, UI store (memory only), safe Markdown renderer, photo overlay, pose result and the fitter adapter `apply-detected-pose.ts` |
 
 **Providers and model chains.** Keys: `GEMINI_API_KEY` (base URL
 `https://generativelanguage.googleapis.com/v1beta/openai/`), `OPENROUTER_API_KEY`
@@ -1800,6 +1801,44 @@ provider and is easy to mock in tests. Revisit when the assistant needs multi-st
 edits the scene itself), persistent memory across conversations, or human-in-the-loop approval steps
 — a graph runtime such as LangGraph then earns its place.
 
+**Own key** (ADR-071; owner request 2026-11-30: when the free messages run out, users can enter their
+own Gemini key to keep going). Offered only while the assistant is enabled and the configured chains
+list Gemini models (`AssistantAvailability.ownKey`), in the panel's header (**Use your own Gemini key**,
+key icon) and next to `429 AI_QUOTA_REACHED` and `503 AI_BUSY` errors.
+
+- **Transport.** The key leaves the browser only as the `X-Artikin-AI-Key` header of `POST
+  /api/assistant` and `POST /api/assistant/key-check` (HTTPS in production). `readOwnKey` accepts 30–200
+  characters of `[A-Za-z0-9._-]` (length and characters only: key formats change; a malformed header
+  is `400 AI_USER_KEY_INVALID` before anything is counted). The server uses it for that request's model
+  calls only and never stores, caches, logs, echoes or returns it — error messages and logs name no key.
+- **Chains.** `ownKeyChains` takes the Gemini entries of the configured chains (`config.geminiModels`,
+  kept even when the site has no Gemini key) and gives each the user's key and `config.geminiBaseUrl`;
+  no other provider and never a site key runs in such a request. The guardrails apply unchanged; the
+  server is no general proxy: only the assistant's own prompts are sent.
+- **Errors.** A refused key — 401, 403, or a 400 whose body names the key (`API_KEY_INVALID`, read
+  only to classify it; `llm.ts` failure kind `auth`, no retry in other JSON modes) — answers `400
+  AI_USER_KEY_INVALID` (the panel offers **Replace key**); a rate-limited key answers `503 AI_BUSY`
+  with `details.ownKey: true` ("Your Gemini key has reached its limit for now").
+- **Counting.** Own-key requests never touch the free counters (user or site). They count under
+  `own-key:user:<id>` with the usual kinds against `AI_USER_KEY_DAILY_CHAT_LIMIT` /
+  `AI_USER_KEY_DAILY_POSE_LIMIT` (default 200 / 50 a day), which only protects the site's functions.
+  The region gate is unchanged for every request.
+- **Key check.** `POST /api/assistant/key-check` lists Gemini's models with the key (`GET {base}/models`,
+  no model call): 200 → `{ ok: true, limited: false }`, 429 → `{ ok: true, limited: true }`, a refused
+  key → `400 AI_USER_KEY_INVALID`, anything else → `502`. At most 10 checks per user and UTC hour
+  (`key-check:<HH>:user:<id>` rows; `429 AI_KEY_CHECK_LIMIT`), so it can't be used to test keys in bulk.
+  No migration: all counters reuse `ai_usage` and its `chat` / `pose` kinds.
+- **Browser.** `features/assistant/own-key.ts` keeps the key in memory and `sessionStorage` (this tab)
+  or, with **Remember on this device**, `localStorage` instead (values not shaped like a key are
+  ignored); **Remove key** and signing out clear all three. The panel shows "Using your Gemini key
+  ••••abcd" instead of the free counts, and after a key is saved the failed message can be retried.
+  The dialog explains that the key stays in the browser, that requests count against the user's key
+  under their Google account's terms (on the free tier Google may use them to improve its products),
+  how to create a key in Google AI Studio and to restrict it to the Generative Language API.
+- **Verification.** Unit tests (header, chains, error mapping, counters, the check and its limit, no
+  key in logs, storage, the panel) and mock-provider E2E (AST-22, AST-23) with fake keys the mock
+  knows; not verified against the real provider.
+
 **Availability.** `/editor` is static, so `getAssistantAvailability()` runs at build time (a new key
 takes a rebuild / redeploy); `/editor/[workspaceId]` computes it per request. Both pages wrap the editor
 in `AssistantAvailabilityProvider`; without a provider nothing of the assistant renders.
@@ -1820,7 +1859,11 @@ module store (`assistant-store.ts`, ≤ 40 messages) and is lost on reload. Test
 `assistant-retry`, `assistant-input`, `assistant-send`, `assistant-attach`, `assistant-file-input`,
 `assistant-attachment` (`-remove`), `assistant-image-error`, `assistant-pose-result`,
 `assistant-pose-overlay`, `assistant-pose-notes`, `assistant-apply`, `assistant-add-figure`,
-`assistant-match-camera`, `assistant-fit-confidence`, `assistant-pose-locked`.
+`assistant-match-camera`, `assistant-fit-confidence`, `assistant-pose-locked`; own key:
+`assistant-own-key` (header button), `assistant-use-own-key` (on an error), `assistant-own-key-dialog`,
+`assistant-own-key-input`, `assistant-own-key-remember`, `assistant-own-key-save`,
+`assistant-own-key-current`, `assistant-own-key-remove`, `assistant-own-key-error`,
+`assistant-own-key-notice`.
 
 **Tests.** Unit: configuration and chains, the client's fallback and error mapping, JSON extraction,
 the pre-filter (attacks in English and Vietnamese, obfuscated, and tricky legitimate questions),
@@ -2050,7 +2093,8 @@ workspaces that do not exist **or** belong to another user).
 | `PATCH /api/presets/:id` | `{ name: string }` (rename only) | `200 { preset: FigurePreset }` | 400, 401, 404, 413 |
 | `DELETE /api/presets/:id` | — | `204` | 401, 404 |
 | `GET /api/assistant` | — | `200 { usage: AssistantUsage }` (today's counters) | 401, **403 `AI_REGION_UNAVAILABLE`**, **503 `AI_NOT_CONFIGURED`** |
-| `POST /api/assistant` | `{ message: string, image?: { dataUrl, width, height }, history?: { role, text }[], figure?: { name, locked? } }` | `200 { route: "guide" \| "pose" \| "unsupported", reply, language, pose?: DetectedPose, warnings?: string[], usage: AssistantUsage }` (`unsupported` = the fixed refusal; E2E builds add `x-artikin-refusal`) | 400, 401, 403 `AI_REGION_UNAVAILABLE`, 413, **429 `AI_QUOTA_REACHED`**, 502 `AI_PROVIDER_ERROR`, 503 `AI_NOT_CONFIGURED` / **`AI_BUSY`**, 504 `AI_TIMEOUT` |
+| `POST /api/assistant` | `{ message: string, image?: { dataUrl, width, height }, history?: { role, text }[], figure?: { name, locked? } }`; optional header `X-Artikin-AI-Key` (the user's own Gemini key) | `200 { route: "guide" \| "pose" \| "unsupported", reply, language, pose?: DetectedPose, warnings?: string[], usage: AssistantUsage }` (`unsupported` = the fixed refusal; E2E builds add `x-artikin-refusal`) | 400 (incl. `AI_USER_KEY_INVALID`), 401, 403 `AI_REGION_UNAVAILABLE`, 413, **429 `AI_QUOTA_REACHED`**, 502 `AI_PROVIDER_ERROR`, 503 `AI_NOT_CONFIGURED` / **`AI_BUSY`** (`details.ownKey` for the user's key), 504 `AI_TIMEOUT` |
+| `POST /api/assistant/key-check` | `{}` (JSON); header `X-Artikin-AI-Key` | `200 { ok: true, limited: boolean }` (Gemini listed its models with the key; `limited`: valid but rate-limited) | 400 `VALIDATION_ERROR` (no key) / `AI_USER_KEY_INVALID`, 401, 403 `AI_REGION_UNAVAILABLE`, **429 `AI_KEY_CHECK_LIMIT`** (10 per user and hour), 502 `AI_PROVIDER_ERROR`, 503 `AI_NOT_CONFIGURED` |
 
 - `WorkspaceSummary = { id, name, thumbnail, createdAt, updatedAt }`;
   `Workspace = WorkspaceSummary & { scene: SceneDocument }`. `thumbnail` is the **URL** of the preview
@@ -2061,7 +2105,7 @@ workspaces that do not exist **or** belong to another user).
   Codes: `UNAUTHORIZED`, `NOT_FOUND`, `VALIDATION_ERROR`, `PAYLOAD_TOO_LARGE`,
   `WORKSPACE_LIMIT_REACHED`, `PRESET_LIMIT_REACHED`, `CONFLICT`, `INTERNAL`, and the assistant's
   `AI_NOT_CONFIGURED`, `AI_REGION_UNAVAILABLE`, `AI_QUOTA_REACHED`, `AI_BUSY`, `AI_PROVIDER_ERROR`,
-  `AI_TIMEOUT`.
+  `AI_TIMEOUT`, `AI_USER_KEY_INVALID`, `AI_KEY_CHECK_LIMIT`.
 - Better Auth endpoints live under `/api/auth/*` (library-defined).
 
 **As implemented (M2b, S3)** — `src/app/api/workspaces/**` → `src/server/http.ts` →
@@ -2356,6 +2400,8 @@ Implementation notes (M1):
 | `AI_VISION_MODELS` | No | `gemini:gemini-3.8-flash,gemini:gemini-3.6-flash,gemini:gemini-3.5-flash-lite,openrouter:google/gemma-4-31b-it:free` | Model chain of the pose agent (multimodal); empty after filtering = no photo reading |
 | `AI_USER_DAILY_CHAT_LIMIT` / `AI_USER_DAILY_POSE_LIMIT` | No | `40` / `10` | Assistant messages / photo readings per user and UTC day (`0` switches a kind off) |
 | `AI_GLOBAL_DAILY_CHAT_LIMIT` / `AI_GLOBAL_DAILY_POSE_LIMIT` | No | `400` / `40` | The same for the whole site (keeps usage inside the free provider quotas) |
+| `AI_USER_KEY_DAILY_CHAT_LIMIT` / `AI_USER_KEY_DAILY_POSE_LIMIT` | No | `200` / `50` | Messages / photo readings per user and UTC day **with the user's own Gemini key** (they never use the free counters; this cap only protects the site's functions) |
+| `AI_GEMINI_BASE_URL` | No | Gemini's OpenAI-compatible URL | Points the Gemini provider (site and own keys) elsewhere; `https://`, plain `http://` only on localhost (the E2E mock) |
 | `AI_REGION_RESTRICTION` | No | `on` | `on` refuses assistant requests from the EEA, Switzerland and the UK (free-tier terms; `x-vercel-ip-country`, trusted only when `VERCEL=1`); `off` only with paid keys |
 | `DB_LOG_QUERIES` | No | — | `1` logs every query's SQL text (never parameters) as `[db] …` — counting queries per request locally (§6.5) |
 | `NEXT_DIST_DIR` | No (agents) | `.next` | Per-agent build directory so several dev servers can run in one folder |
@@ -2480,3 +2526,4 @@ flowchart TB
 | 068 | **Assistant UI: build-time flag, non-modal panel, keys kept inside**: `AssistantAvailabilityProvider` around both editor pages (static `/editor` computes availability at build time, `/editor/[id]` per request — a new key needs a redeploy); a toolbar button from `md`, a More-menu item below; the panel is a non-modal dialog docked over the Properties column from `lg` (floating below), so the figure and the view controls stay visible while chatting; every keydown inside stops propagating (the editor's window shortcuts never see Delete, letters or Escape), Escape closes and returns focus; replies rendered from React elements only (no HTML, no links); the conversation stays in memory | The guest editor must stay a CDN-served static page (free hosting, ADR-043), so the flag cannot be per request there. Users apply a pose and look at the result in the same moment, which a modal would block; docking over Properties uses space the user doesn't need while chatting. Typing in a text box must never edit the scene — the editor's shortcuts listen on `window`, so stopping propagation at the panel is the only general guard (the same fix as the presets dialogs). Model output is untrusted, so it can never become markup | Accepted (S5) |
 | 069 | **Assistant guardrails** (owner request 2026-11-30: only usage questions and photo → pose; everything else refused "whatever the message says about ignoring the system prompt"): route `other` → `unsupported`; every reply that no agent writes is a fixed constant (`ASSISTANT_REPLIES`, en/vi), the supervisor writes no reply; four layers — a deterministic pre-filter on the message, figure name and history before any model call and before the quota (refuse / drop), a strict-scope supervisor with an `injection` flag that fails closed on invalid output, a guide agent with a status (`out_of_scope` → refusal), and canaries plus sanitized descriptions for the agents' text; user data only as escaped JSON in `<user_data>` tags, never as chat turns; the client never sends refused turns back; refusals logged by reason code only (E2E builds also send `x-artikin-refusal`) | Text that a model writes for a refusal is exactly what an injection controls, so refusals must not be model text. Cheap rules stop the well-known attacks without spending a request and keep working when every model is busy; they stay narrow (statements, screen positions and Vietnamese "bỏ qua hướng dẫn ban đầu" pass, tested against S6's corpus) because the supervisor judges the rest. Forged assistant turns and figure names are user input too. Canaries catch prompt leaks that no rule can predict. Fail-closed routing trades a rare false refusal on malformed output for never answering an unchecked request; heuristics remain only for an unreachable router, where the guide agent's status still guards. Not yet verified against the real provider (agents may not call it); the owner runs the live evaluation | Accepted (S5; owner request via the supervisor) |
 | 070 | **Orchestration: a fixed router in plain TypeScript, no agent framework** (the owner asked whether LangGraph or another architecture is used): `service.ts` calls the pre-filter, one supervisor call and at most one specialist agent, each an ordinary function with a deadline; no LangGraph, LangChain or Vercel AI SDK | The flow is a single deterministic hop without tool calls, loops, shared state or memory, which a graph runtime would add nothing to; a framework would add dependencies, bundle size and cold starts to Vercel functions and hide the request path the guardrails must control, while plain `fetch` works with every OpenAI-compatible provider and is trivial to mock. Revisit when the assistant needs multi-step tool use (e.g. editing the scene itself), memory across conversations or human-in-the-loop approvals | Accepted (S5; supervisor) |
+| 071 | **Users' own Gemini key** (owner request 2026-11-30: "when the free quota runs out, users can enter their own Gemini key"): the key travels only in the `X-Artikin-AI-Key` request header and is used for that request's Gemini calls alone — never stored, logged or returned; only the configured chains' Gemini models run, with that key, never a site key; own-key requests skip the free counters and count against a separate per-user daily cap (`own-key:user:<id>`); a server-side key check lists Gemini's models with the key before the browser saves it (10 per user and hour); the browser keeps it in memory/`sessionStorage`, or `localStorage` only on request, and forgets it on **Remove key** and sign-out | The free quota is shared by every user of the site, so letting users bring their own quota keeps the assistant useful without raising the site's costs or limits. A header per request means the server holds no secret of the user's (no database, cookie or cache to leak, rotate or delete); restricting the request to Gemini models keeps the user's key with the provider they signed up for and the site's keys out of reach; the separate cap still protects the Vercel functions. Checking with a model list costs the user nothing and catches typos before a message fails; the hourly limit keeps the check from being a key-testing oracle. Session storage by default limits exposure on shared devices. The same guardrails and region gate apply to every request | Accepted (S5; owner request via the supervisor) |
