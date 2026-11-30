@@ -20,6 +20,7 @@ account. It is a Next.js app built to be hosted on Vercel.
 | [docs/PROJECT.md](docs/PROJECT.md) | Product spec: features, anatomy & range of motion, acceptance criteria |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Tech stack, structure, data model, API, 3D engine, decisions (ADR) |
 | [docs/diagrams/](docs/diagrams/README.md) | Architecture diagrams as images (PNG, SVG) with their Mermaid sources |
+| [docs/Artikin-Kien-truc.pdf](docs/Artikin-Kien-truc.pdf) | Architecture explainer in Vietnamese for the owner (PDF): components, request flow, AI assistant architecture and guardrails, hosting, data |
 | [docs/PROGRESS.md](docs/PROGRESS.md) | Status, task board, ownership, handoff notes |
 | [docs/TEST_PLAN.md](docs/TEST_PLAN.md) | Test plan: acceptance criteria → test cases, E2E harness, test ids |
 | [docs/QA_REPORT.md](docs/QA_REPORT.md) | Release QA evidence (security, performance, accessibility, hosting cost) and owner-run checks |
