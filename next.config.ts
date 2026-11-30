@@ -48,6 +48,11 @@ const nextConfig: NextConfig = {
         },
       }
     : {}),
+  // The assistant's guide agent reads the user guide at runtime (src/server/assistant/guide.ts),
+  // so bundle it with that route (ADR-065).
+  outputFileTracingIncludes: {
+    "/api/assistant": ["./docs/USER_GUIDE.md"],
+  },
   // Vercel Hobby includes 5,000 image transformations a month, and Artikin's images (SVG files,
   // data-URL workspace thumbnails) gain nothing from optimization, so `next/image` serves every
   // source as is and `/_next/image` is never used (ADR-048).

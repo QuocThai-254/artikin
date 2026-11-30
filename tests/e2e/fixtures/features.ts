@@ -63,6 +63,10 @@ export const FEATURES = {
     built: true,
     task: "F15 My presets: personal figure presets API, Mine tab, save dialog, Add figure group (S5)",
   },
+  assistant: {
+    built: true,
+    task: "F16 AI assistant: supervisor, guide and pose agents, /api/assistant, editor panel (S5)",
+  },
 } as const satisfies Record<string, { built: boolean; task: string }>;
 
 export type FeatureName = keyof typeof FEATURES;

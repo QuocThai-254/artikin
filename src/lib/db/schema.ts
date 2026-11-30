@@ -1,10 +1,12 @@
 import { sql } from "drizzle-orm";
 import {
   check,
+  date,
   index,
   integer,
   jsonb,
   pgTable,
+  primaryKey,
   text,
   timestamp,
   uuid,
@@ -79,3 +81,25 @@ export const figurePreset = pgTable(
 
 export type FigurePresetRow = typeof figurePreset.$inferSelect;
 export type NewFigurePresetRow = typeof figurePreset.$inferInsert;
+
+/**
+ * Daily AI assistant usage counters (PROJECT F16, ARCHITECTURE §5, §9.13): one row per scope
+ * (`user:<id>`, or `global` for the whole site), UTC day and kind (`chat` per request, `pose` per
+ * photo reading). Incremented with a conditional upsert, so a limit holds under concurrency. No
+ * foreign key: rows are tiny and pruned by day (`DELETE FROM ai_usage WHERE day < …`).
+ */
+export const aiUsage = pgTable(
+  "ai_usage",
+  {
+    scope: text("scope").notNull(),
+    day: date("day", { mode: "string" }).notNull(),
+    kind: text("kind").notNull(),
+    count: integer("count").notNull().default(0),
+  },
+  (table) => [
+    primaryKey({ name: "ai_usage_pk", columns: [table.scope, table.day, table.kind] }),
+    check("ai_usage_kind_valid", sql`${table.kind} in ('chat', 'pose')`),
+  ],
+);
+
+export type AiUsageRow = typeof aiUsage.$inferSelect;

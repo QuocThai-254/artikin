@@ -102,3 +102,55 @@ export class WorkspaceConflictError extends AppError {
     this.updatedAt = updatedAt;
   }
 }
+
+// --- AI assistant (PROJECT F16, ARCHITECTURE §9.13) ------------------------------------------------
+
+/** No provider key resolves the supervisor and guide roles (the UI hides the assistant then). */
+export class AssistantNotConfiguredError extends AppError {
+  constructor(message = "The assistant isn't set up on this server.") {
+    super("AI_NOT_CONFIGURED", 503, message);
+  }
+}
+
+/** Free-tier terms: not offered in the EEA, Switzerland or the UK (`AI_REGION_RESTRICTION`). */
+export class AssistantRegionError extends AppError {
+  constructor() {
+    super("AI_REGION_UNAVAILABLE", 403, "The assistant isn't available in your region.");
+  }
+}
+
+export type AssistantQuotaKind = "chat" | "pose";
+
+/** A daily quota (per user or for the whole site) is used up; it resets at `resetsAt` (UTC). */
+export class AssistantQuotaError extends AppError {
+  constructor(kind: AssistantQuotaKind, scope: "user" | "global", resetsAt: string) {
+    const what = kind === "pose" ? "photo readings" : "assistant messages";
+    super(
+      "AI_QUOTA_REACHED",
+      429,
+      scope === "user"
+        ? `You've used today's ${what}. They reset at midnight UTC.`
+        : `Today's ${what} for everyone are used up. They reset at midnight UTC.`,
+      { kind, scope, resetsAt },
+    );
+  }
+}
+
+/** Every model of the chain is rate-limited or unavailable; `details.retryAfter` in seconds. */
+export class AssistantBusyError extends AppError {
+  constructor(retryAfter: number) {
+    super("AI_BUSY", 503, "The assistant is busy right now. Please try again in a minute.", { retryAfter });
+  }
+}
+
+export class AssistantProviderError extends AppError {
+  constructor(message = "The AI provider couldn't answer. Please try again later.") {
+    super("AI_PROVIDER_ERROR", 502, message);
+  }
+}
+
+export class AssistantTimeoutError extends AppError {
+  constructor() {
+    super("AI_TIMEOUT", 504, "The AI provider took too long to answer. Please try again.");
+  }
+}

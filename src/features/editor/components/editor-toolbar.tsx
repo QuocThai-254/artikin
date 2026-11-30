@@ -42,6 +42,7 @@ import { MAX_LIGHTS_PER_SCENE } from "@/lib/config";
 import { useEditor, useEditorStore } from "../store/context";
 import type { Tool } from "../store/editor-store";
 import { isMasterLocked, lockSummary } from "../store/guards";
+import { AssistantMoreItem, AssistantToolbarButton } from "./assistant/assistant-toolbar";
 
 /*
  * Responsive layout (PROJECT §13.1). Everything is inline from `md` up. Below `md` the secondary
@@ -226,6 +227,7 @@ function MoreMenu() {
           <Lightbulb />
           {addLight.full ? `Add light (max ${MAX_LIGHTS_PER_SCENE})` : "Add light"}
         </DropdownMenuItem>
+        <AssistantMoreItem />
         <DropdownMenuGroup className="sm:hidden">
           <DropdownMenuSeparator />
           <DropdownMenuLabel>Lock</DropdownMenuLabel>
@@ -424,6 +426,7 @@ export function EditorToolbar({
         >
           <Lightbulb /> <span className="hidden xl:inline">Add light</span>
         </Button>
+        <AssistantToolbarButton />
         {trailing}
         <Button
           variant="outline"

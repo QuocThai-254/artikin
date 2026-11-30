@@ -34,6 +34,7 @@ describe("database schema (in-memory PGlite)", () => {
     const tables = result.rows.map((row) => row.table_name);
     expect(tables).toEqual([
       "account",
+      "ai_usage",
       "figure_preset",
       "rate_limit",
       "session",

@@ -75,7 +75,9 @@ Properties panel and pick a pose.
 - **Undo** and **Redo**;
 - **Lock** and the **Lock options** arrow next to it;
 - on the right: **Add figure**, **Add light**, **Save to cloud** (guest only), **Export** and
-  **Keyboard shortcuts** (`?`).
+  **Keyboard shortcuts** (`?`);
+- **Assistant** (sparkles icon, after **Add light**), when the site has the AI assistant set up —
+  see "Open the assistant".
 
 Hover over a button to see its name and shortcut. When anything is locked, the lock button turns
 amber, and on wide screens a badge next to it says what is locked. On smaller screens some buttons
@@ -159,6 +161,7 @@ narrower than 768 px. The layout adapts to the window width:
   and **Properties panel** toolbar buttons, and the workspace name is hidden;
 - below 768 px: **Add figure…**, **Add light** and **Keyboard shortcuts** move into **More
   actions**;
+- below 768 px, **Assistant** is in **More actions** as well (when the site has the assistant);
 - below 640 px: the three tools become one tool menu (its button is named **Tool:** followed by the
   current tool), and **More actions** also holds the lock options **Pose (all figures)**,
   **Lights** and **View (camera angle)**, plus **Export image…**;
@@ -1018,6 +1021,88 @@ These changes are undo steps and are saved with the scene.
 The setting is kept in this browser for every scene; it isn't saved with a workspace and isn't an
 undo step. If the editor feels slow, try **Balanced** or **Low**, and lower **Shadow quality**.
 
+## Assistant
+
+### Open the assistant
+
+<!-- keywords: ai, chatbot, chat, help, ask, assistant button, sparkles, sign in to use the assistant -->
+
+**Assistant** is the toolbar button with the sparkles icon (in windows narrower than 768 px:
+**More actions → Assistant**). It opens a panel next to the 3D view: on wide screens it covers the
+Properties panel, on smaller screens it floats above the status bar. The figure stays visible and
+you can keep posing while the panel is open. Close it with **Close assistant** (✕) or `Esc`.
+
+The assistant appears only when the site has an AI service set up. It needs an account: as a guest
+the panel shows **Sign in** and **Create account**, which bring you back to the editor (your guest
+scene stays in the browser).
+
+The first time, the panel says which AI service writes the answers and asks you to confirm with
+**I understand** — see "What the assistant sends". **Not now** closes the panel.
+
+### Ask how to do something
+
+<!-- keywords: question, how do i, how to, help, guide, instructions, language, vietnamese, answer, new conversation -->
+
+**Message the assistant** is the text box at the bottom of the panel. Type a question about Artikin,
+such as "How do I lock the pose?", and press `Enter` to send (`Shift+Enter` adds a line; up to 2,000
+characters). You can write in your own language: the answer comes in the same language, with the
+button and menu names as they appear in Artikin.
+
+Answers come from this user guide only. When the guide doesn't cover something, the assistant says
+so. In an empty conversation, the suggested questions are a quick way to start.
+
+**New conversation** (the pencil icon at the top of the panel) starts over. The conversation is also
+gone when you reload the page.
+
+### Turn a photo into a pose
+
+<!-- keywords: photo, picture, image, reference photo, copy a pose, pose from photo, upload, attach, paste, drag and drop, skeleton, keypoints, camera angle -->
+
+**Attach a photo** is the picture button next to the text box. Choose a JPEG, PNG or WebP image,
+paste one into the text box or drop it on the panel, add a note if you like and press **Send**.
+Drawings, mannequins and 3D renders work too; a whole, clearly visible body reads best.
+
+The answer shows your photo with the skeleton the assistant found: the person's own left side in
+amber, the right side in blue, and rings where the figure's joints will land. Check that left and
+right are right. A note lists the joints that weren't found; they keep a neutral pose.
+
+- **Apply to** followed by the figure's name poses the selected figure (or the first one) and keeps
+  its place and direction. It is disabled while that figure's pose is locked.
+- **Add as new figure** adds a figure named "Pose from photo" in this pose (up to 8 figures).
+- Turn on **Match the photo's camera angle** first to also move the camera to the photo's angle (not
+  while the view is locked).
+
+A message at the bottom of the window offers **Undo**; `Ctrl+Z` works too.
+
+### Assistant limits
+
+<!-- keywords: limit, quota, how many, daily, messages left, busy, try again, region, not available, error -->
+
+**Assistant** shows under its title how many messages and photos you have left today, for example
+"38 messages · 9 photos left today". The counts reset at midnight UTC (usually 40 messages and 10
+photos a day; the site owner can change this). When one runs out, the panel says when it resets.
+
+- "The assistant is busy right now": the AI service is at its limit. Wait the time shown, then press
+  **Try again**.
+- "The assistant isn't available in your region": with free AI services it can't be offered in the
+  European Economic Area, Switzerland or the United Kingdom.
+- Large photos are shrunk before sending; files over 25 MB can't be used.
+
+### What the assistant sends
+
+<!-- keywords: privacy, data, personal information, faces, photo privacy, stored, saved, ai service, provider, terms, consent -->
+
+**I understand** confirms the notice shown before your first message, which names the AI service
+that writes the answers. Your message, the last few messages of the conversation, the name of the
+figure you are working on and an attached photo go to that service. On free plans the service may
+have people review what you send and use it to improve its products, so:
+
+- don't send personal or sensitive information;
+- only send photos you have the right to use, and avoid identifiable people: crop or blur faces.
+
+Before sending, the panel shrinks a photo to at most 1,280 pixels and saves it as a new JPEG, which
+removes its location and camera details. Artikin doesn't keep your messages or photos; it only counts
+how many you sent today.
 ## Workspaces and saving
 
 ### The workspaces dashboard

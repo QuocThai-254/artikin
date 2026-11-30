@@ -3,9 +3,11 @@ import { notFound } from "next/navigation";
 import { cache } from "react";
 
 import { authPageHref } from "@/features/auth/callback-url";
+import { AssistantAvailabilityProvider } from "@/features/assistant/availability";
 import { CloudEditor } from "@/features/editor/persistence/cloud-editor";
 import type { Workspace } from "@/features/workspaces/contract";
 import { getSession, requireSession } from "@/lib/auth/session";
+import { getAssistantAvailability } from "@/server/assistant/config";
 import { NotFoundError } from "@/server/errors";
 import { getWorkspaceService } from "@/server/workspaces";
 
@@ -46,9 +48,11 @@ export default async function CloudEditorPage({ params }: CloudEditorPageProps) 
   if (!workspace) notFound();
 
   return (
-    <CloudEditor
-      key={workspace.id}
-      workspace={{ id: workspace.id, name: workspace.name, updatedAt: workspace.updatedAt, scene: workspace.scene }}
-    />
+    <AssistantAvailabilityProvider value={getAssistantAvailability()}>
+      <CloudEditor
+        key={workspace.id}
+        workspace={{ id: workspace.id, name: workspace.name, updatedAt: workspace.updatedAt, scene: workspace.scene }}
+      />
+    </AssistantAvailabilityProvider>
   );
 }

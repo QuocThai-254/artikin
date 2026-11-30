@@ -8,6 +8,7 @@ import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 import { AddFigureDialog } from "./components/add-figure-dialog";
+import { AssistantRoot } from "./components/assistant/assistant-panel";
 import { EditorToolbar } from "./components/editor-toolbar";
 import { ExportDialog } from "./components/export-dialog";
 import { HelpDialog } from "./components/help-dialog";
@@ -149,6 +150,7 @@ function EditorLayout({ store, mode, slots }: { store: EditorStore; mode: "guest
         >
           <PropertiesPanel />
         </div>
+        <AssistantRoot />
       </div>
       <StatusBar />
       <AddFigureDialog />
