@@ -570,7 +570,9 @@ figure's pose is locked.
 dialog, **Import your own model…** adds a new figure for it.
 
 The **Import your own model** dialog accepts a VRM (1.0 or 0.x) or a GLB with a humanoid skeleton,
-up to 50 MB. The model follows the figure's pose, presets and lights.
+up to 200 MB. The model follows the figure's pose, presets and lights. Files over 50 MB show a note:
+they take longer to import and can need up to ten times their size in memory, so they may fail on
+phones and tablets.
 
 1. Drop a .vrm or .glb file on the dialog, or click **Choose file…**.
 2. Tick "I own this model or have permission to use it. It stays on this device and is never
@@ -1473,7 +1475,10 @@ shows the mannequin instead; the pose is kept. Choose the same file again to see
 
 If an import fails, read the error in the dialog: it says what is wrong with the file, for example
 "This file refers to external files. Export a self-contained GLB or VRM (embedded textures)." Files
-over 50 MB, text .gltf files and other 3D formats aren't supported.
+over 200 MB, text .gltf files and other 3D formats aren't supported. "Not enough browser storage"
+names the space the model needs and the space that is free: remove models you don't use (**Saved
+models**, then **Remove**) or free up disk space. "This device ran out of memory" means the model is
+too heavy for this device: close other tabs, or use a smaller file with smaller textures.
 
 ### Saving problems
 
@@ -1500,7 +1505,7 @@ As a guest, **Not saved** means the browser storage is full or blocked; use **Sa
 - 4 lights per scene: "A scene can hold up to 4 lights".
 - 5 workspaces per account: "5 / 5 workspaces used — delete one to create another."
 - 50 presets per account: delete one in the **Mine** tab to save another.
-- 50 MB per imported model file.
+- 200 MB per imported model file; files over 50 MB need a lot of memory.
 - 100 undo steps.
 - 40 characters for figure and light names, 60 for workspace and preset names.
 - Exported images up to 4096 pixels on the longest side.

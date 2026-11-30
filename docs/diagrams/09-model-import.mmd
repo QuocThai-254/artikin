@@ -1,6 +1,6 @@
 flowchart TB
   file(["The user's own .vrm or .glb<br/>rights confirmed in the dialog"])
-  check["1 · Validate<br/>≤ 50 MB · GLB · glTF 2.0<br/>no external URIs, no Draco or KTX2"]
+  check["1 · Validate<br/>≤ 200 MB · GLB · glTF 2.0<br/>no external URIs, no Draco or KTX2"]
   hash["2 · SHA-256 fingerprint = model id"]
   load["3 · Load on demand<br/>GLTFLoader + three-vrm"]
   map["4 · Map humanoid bones<br/>VRM extension or Mixamo names"]
