@@ -39,6 +39,7 @@ import type { HandPreset, PosePreset } from "@/lib/mannequin/presets/types";
 import { clampProportion } from "@/lib/mannequin/proportions";
 import { DOF_INDEX, type Dof, type SemanticAngles, clampDof } from "@/lib/mannequin/rom";
 import { resolveFigureModel } from "@/lib/model-import/figure-model";
+import { headingFrameToWorld } from "@/lib/pose-estimation/camera";
 import {
   type FigureTransform,
   type MannequinModelRef,
@@ -94,7 +95,9 @@ export type ViewPreset = "front" | "back" | "left" | "right" | "top" | "threeQua
 export type CameraCommand =
   | { id: number; kind: "view"; view: ViewPreset }
   | { id: number; kind: "frame" }
-  | { id: number; kind: "set"; position: Vec3; target: Vec3; animate: boolean };
+  | { id: number; kind: "set"; position: Vec3; target: Vec3; animate: boolean }
+  /** Frame one figure head-to-toe looking along `direction` (scene frame, from the figure toward the camera). */
+  | { id: number; kind: "look"; mannequinId: string; direction: Vec3; animate: boolean };
 
 export interface Notice {
   id: number;
@@ -233,6 +236,12 @@ export interface EditorState {
   requestFrameSelection: () => void;
   /** Move the 3D camera (and the saved camera) to an explicit position/target. */
   placeCamera: (position: Vec3, target: Vec3, animate?: boolean) => void;
+  /**
+   * Frames one figure head-to-toe from a direction given in the figure's heading frame (+Z = the way
+   * the figure faces on the floor, +Y up), e.g. `PoseFitResult.viewDirection` to match a photo's
+   * camera angle. Refused while the view is locked; animated unless `animate` is false.
+   */
+  viewFigureFrom: (mannequinId: string, direction: Vec3, animate?: boolean) => void;
   setTurntable: (patch: Partial<{ enabled: boolean; speed: number }>) => void;
   notify: (message: string, tone?: Notice["tone"], group?: Notice["group"]) => void;
   setPersistence: (patch: Partial<Persistence>) => void;
@@ -896,6 +905,15 @@ export function createEditorStore(init: { document?: unknown; persistence?: Part
               camera: { ...get().camera, position: [...position], target: [...target] },
               cameraCommand: { id: ++commandId, kind: "set", position: [...position], target: [...target], animate },
             });
+          },
+          viewFigureFrom: (id, direction, animate = true) => {
+            if (!canMoveCamera(get().scene)) return notify(VIEW_LOCKED_NOTICE, "warning", "lock");
+            const m = get().scene.mannequins.find((x) => x.id === id);
+            const length = Math.hypot(direction[0], direction[1], direction[2]);
+            if (!m || !(length > 0) || !Number.isFinite(length)) return;
+            const unitDirection: Vec3 = [direction[0] / length, direction[1] / length, direction[2] / length];
+            const world = headingFrameToWorld(unitDirection, m.transform.rotation[1]);
+            set({ cameraCommand: { id: ++commandId, kind: "look", mannequinId: id, direction: world, animate } });
           },
           setTurntable: (patch) => {
             if (patch.enabled && !canMoveCamera(get().scene)) return notify(VIEW_LOCKED_NOTICE, "warning", "lock");

@@ -6,7 +6,7 @@
 
 | | |
 |---|---|
-| Last updated | 2026-11-27 — Supervisor (architecture diagrams redrawn for the final implementation: §1, §3, §4, §5, §7, §9, §9.11, §11, §16.2; §16.2 live deployment) |
+| Last updated | 2026-11-30 — S2 (pose from keypoints: §3, §9.6, §9.12, §10, ADR-063); 2026-11-27 — Supervisor (architecture diagrams redrawn for the final implementation: §1, §3, §4, §5, §7, §9, §9.11, §11, §16.2; §16.2 live deployment) |
 | Implementation status | **v1 complete** — gates G1–G5 accepted; **v1.1 "import your own model"** — gate G6 accepted. All sections describe the implemented system. **Live at <https://artikin.vercel.app>** since 2026-11-27 (§16.2) |
 | Diagrams as files | PNG, SVG and Mermaid source of every diagram below in [diagrams/](./diagrams/README.md) — regenerate with `scripts/render-diagrams.mjs` after changing a diagram here |
 
@@ -211,6 +211,7 @@ artikin/
    │  │                             # mesh/ (procedural mesh, rig, picking), presets/ (pose, hand, body,
    │  │                             # personal figure preset document)
    │  ├─ model-import/              # format checks, analysis, retargeting, IndexedDB storage, testing/
+   │  ├─ pose-estimation/           # detected-keypoint contract, pose fitter, synthetic detections (§9.12)
    │  ├─ auth/                      # Better Auth server + client, session helpers, hint cookie plugin
    │  └─ db/                        # Drizzle schema (+ generated auth tables), client: postgres.js / PGlite
    ├─ server/                       # workspaces.ts · figure-presets.ts (services) · http.ts · errors.ts
@@ -1091,7 +1092,7 @@ light transitions need the lights unlocked.
   step; writes that change nothing are dropped (`setCamera`), so a click on the background is not a
   document change.
 - **View lock** (PROJECT F6, ADR-059): while `lock.view` is on, the store refuses every camera command
-  (`requestView`, `requestFrameSelection`, `placeCamera`, focal-length changes, switching the turntable
+  (`requestView`, `requestFrameSelection`, `placeCamera`, `viewFigureFrom`, focal-length changes, switching the turntable
   on — toast "View locked — press V to unlock the camera"); locking (or loading a view-locked
   document) stops a running turntable. The rig
   sets `enableRotate` / `enableZoom` / `enablePan` to false (mouse, wheel and touch; `enabled` stays
@@ -1420,6 +1421,100 @@ also raise one toast per model. Test ids: `model-import-dialog`, `model-import-d
 `window.__artikinModelImport.status(id)` / `.asset(id)`. Development-only harness:
 `/dev/model-import` (`notFound()` in production builds).
 
+### 9.12 Pose from keypoints — `src/lib/pose-estimation/` *(implemented — S2; owner request 2026-11-30)*
+
+Turns 2D body keypoints (from the assistant's vision model today, possibly an on-device detector
+later) into an Artikin pose for one figure: pure TypeScript, deterministic, no three.js, no API key.
+The assistant (§9.13) calls it in the browser.
+
+**Contract — `keypoints.ts`, `DetectedPose` version 1.** `source` (`llm` · `mediapipe` · `test`);
+`image` (positive integer pixel size of the image the detector saw); `keypoints`, a partial map in
+the fixed `KEYPOINT_NAMES` order: `nose`, eyes, ears, shoulders, elbows, wrists, `*Index` / `*Pinky`
+(knuckles at the base of the index and little fingers), `*Thumb` (thumb tip), hips, knees, ankles,
+heels, `*Toe` (big-toe tip). A missing key means not visible or unknown; "left" is always the
+**subject's** anatomical left. Each value is `{ x, y, z?, confidence? }`: `x` / `y` are fractions of
+the image width / height from the top-left corner (accepted within [−0.25, 1.25]), `z` the depth
+relative to the hip centre in image-width units, negative = closer to the camera (clamped to ±2),
+`confidence` 0…1. Optional: `view` (where the camera is relative to the subject: `front`, `back`,
+`left` = on the subject's left, `right`, `front-left`, `front-right`, `back-left`, `back-right`,
+`above`, `below`), `hands` (`{ left?, right? }`, `HAND_PRESETS` ids = `HAND_SHAPE_IDS`), `grounded`
+(false = airborne), `description` (≤ 300 characters). `parseDetectedPose(input)` never throws: it
+refuses a broken envelope (`version`, `source`, `image`, a `keypoints` object) and repairs the rest
+with warnings — unknown or malformed keypoints and points far outside the image are dropped, `z` and
+`confidence` clamped, unknown views and hand shapes dropped, a long description truncated; `null`
+counts as absent (strict structured outputs emit nulls). `KEYPOINT_DESCRIPTIONS` holds one English
+line per keypoint for prompts; `DetectedPoseSchema` is the strict canonical shape (`z.toJSONSchema`).
+
+**Landmarks — `landmarks.ts`.** Joints are bone origins (shoulder = upper-arm joint, wrist = hand
+joint, knuckles = proximal finger joints, hip = upper-leg joint, ankle = foot joint). Face points,
+heel, big-toe tip and thumb tip are surface points measured on the procedural mesh, scaled with
+`layout.dims`, so they follow every body preset and imported layouts (§9.11).
+
+**Frames.** Fitting happens in a camera frame (x right, y up, z toward the camera) in image-width
+units. The result's `viewDirection` is a unit vector in the figure's **heading frame** — the scene
+frame turned by the figure's heading only, +Z = the way the figure faces on the floor — pointing from
+the figure toward the photo's camera; `headingFrameToWorld(direction, headingDeg)` (`camera.ts`)
+turns it into scene space.
+
+**Algorithm — `fit.ts` `fitPoseFromKeypoints(detected, layout, options?)`.**
+1. Observations weighted by confidence (`minConfidence` 0.25); left/right labels are swapped back
+   when the torso clearly faces the other way than the view label says (or, without a label, when a
+   clearly visible face belongs to a torso facing away) — detectors often use the image's left.
+2. Scale and lift, weak perspective after Taylor (2000): the scale from the least foreshortened
+   rigid segments (75th percentile of length ratios); a segment of length L seen with length l has the
+   relative depth ±√(L² − (l/s)²). Compact poses make that estimate too small, so the whole fit also
+   runs from 1.15 × s and the lower final cost wins.
+3. Initial poses: each depth sign is chosen by the depth hints, the view label, facing cues (nose
+   ahead of the ears, toes ahead of the heels), a posture prior (upright or leaning forward) and the
+   range of motion; every bone is aimed at its segment with a two-vector alignment (upper arm and
+   thigh twist from the elbow/knee bending plane, forearm pronation and wrist from the knuckles, feet
+   from heel → toe, spine/chest and neck/head share the rotation between hip line, shoulder line and
+   face) and read back with `quatToSemantic`, clamped. Missing hips/shoulders come from their
+   partner, ankles/wrists from the heel or toe / knuckles, elbows/knees from two-bone IK with several
+   bend directions. The runner-up torso is a second start; every limb's other options (and both
+   arms / both legs flipped together) are tried on the refined pose.
+4. Refinement: Levenberg–Marquardt on the 2D reprojection error (perspective camera of unknown
+   distance about the hips), the depth hints (weight 0.1 — detector depth is coarse), a weak prior
+   toward a relaxed pose (σ per DOF), and the view label's yaw; parameters are the root rotation,
+   scale, inverse camera distance, image translation and every observable DOF. Jacobians are
+   analytic (`dofMotion`) and sparse; DOFs held at a limit leave the step (active set), every step is
+   clamped to the range of motion. DOFs without a keypoint below them are not fitted: those bones stay
+   `[0, 0, 0]` and are listed in `unfitted`.
+5. Output (`PoseFitResult`): `preset` — a `PosePreset` (`id` "photo-pose", body bones, `hips.orientation`
+   `[pitch, 0, roll]` with the yaw toward the camera removed, `grounded` unless the detection says
+   airborne, then `hips.height` with ~12 % of the height of clearance; `includesHands` with the
+   detected hand shapes, relaxed for an unnamed hand; a category guess); `viewDirection`; `confidence`
+   (coverage × keypoint confidence × residual quality, lower without depth hints); `missing`,
+   `warnings`, `unfitted`, `clamped`, `reprojectionError`, `camera` (figure-to-camera rotation, scale,
+   distance, `labelsSwapped`) and `projected` keypoints for overlays.
+
+**Applying.** `applyPosePreset(mannequinId, fit.preset)` (one undo step behind the pose lock, keeps
+the figure's floor position and heading, grounds it); `viewFigureFrom(mannequinId,
+fit.viewDirection)` frames that figure head-to-toe from the photo's angle (camera command `look`,
+refused while the view is locked, not an undo step).
+
+**Accuracy** (POSEFIT-02/03; synthetic round trips through `synthesizeDetection`, 19 pose presets
+× 7 cameras — front, back, both sides, two ¾ views at 10° elevation, one at 25°; perspective camera at
+~3 m; mean per-joint position error over 16 joints after aligning the hips, 1.75 m figure):
+
+| Detector noise (2D σ / depth σ, × image height; dropped points) | Mean | p90 of mean | Worst joint | Root orientation (mean / max) |
+|---|---|---|---|---|
+| none | 1.6 cm | 2.9 cm | 10 cm | 5° / 17° |
+| typical: 1 % / 4 % | 2.9 cm | 4.0 cm | 25 cm | 7° / 18° |
+| stress: 1.5 % / 6 %, 10 % dropped | 4.2 cm | 5.7 cm | 34 cm | 8° / 19° |
+| 1 % / no depth hints | 6.5 cm | 14 cm | 81 cm | 11° / 67° |
+
+The camera direction is within 9° on level views (mean 3°); other bodies and an imported skeleton
+fit as well (POSEFIT-04/05). A fit takes about 60–100 ms on a desktop CPU.
+
+**Limits.** One person. The camera is assumed level unless the view label says `above` (40°) or
+`below` (−25°): a tilted camera shows up as a tilted figure on the floor, while matching the camera
+still reproduces the photo. Without depth hints, whole limbs can come out mirrored toward or away from
+the camera; the twist of a straight limb and the split of a bend between pelvis and spine come from
+the prior; fingers come only from the ten hand shapes; toes and the head are approximate (few
+points). `synthesizeDetection(layout, pose, orientation, camera, options)` (`synthetic.ts`) produces
+`source: "test"` detections with noise and dropped points for tests and debugging.
+
 ## 10. State management — `src/features/editor/store/` *(implemented — M2a, S2)*
 
 ```ts
@@ -1444,7 +1539,8 @@ interface EditorState {
   // setBodyPreset, setProportion, resetProportions, setMaterial, setMannequinModel (§9.11), addLight,
   // updateLight, removeLight,
   // setEnvironment, setLock, toggleMasterLock, beginGesture / endGesture / cancelGesture, undo, redo,
-  // setCamera, placeCamera, requestView, requestFrameSelection, setTurntable, loadDocument, getDocument …
+  // setCamera, placeCamera, viewFigureFrom (§9.12), requestView, requestFrameSelection, setTurntable,
+  // loadDocument, getDocument …
 }
 ```
 
@@ -2030,3 +2126,4 @@ flowchart TB
 | 060 | **Framing and auto framing** (supervisor G2 review: "the default view (and Frame selection/view presets) should show the whole figure head-to-toe with a comfortable margin, including the floor contact/shadow … fit the figure's bounding box (respecting focal length)"): an exact fixed-direction frustum fit of point sets (`lib/framing.ts`) for the current lens and canvas aspect — figures + floor contact with an 8 % margin, bulbs 36 px inside the edges and clear of the camera views cluster; presets frame all visible figures, `F` the selection. A camera at the factory placement means "never moved": the editor frames the scene for the canvas and lens it is shown with and re-frames on resize / lens change, without saving, until the user moves the camera | A fixed default camera cannot fit every aspect ratio and focal length (and an older, closer default cropped the feet); saving the fitted view on open would create a camera-only change for every fresh workspace (autosave, COST-04) and pin one device's framing for all others. The placement doubles as the "auto" marker, so the document contract is unchanged | Accepted (S2) |
 | 061 | **Sculpted faces per body preset** (owner request 2026-11-27: "add a nose and eye sockets to the mannequin … also add lips; each existing model gets its own style of eye sockets, nose and mouth, for male and female models"): nine generic face styles as data (`mesh/face.ts`, `FACE_STYLE_BY_PRESET`), carved as a C1 relief on the egg head's front along +Z on a non-uniform mirror-symmetric 56 × 52 grid (`mesh/head.ts`, grid-derived normals); the figure-model key includes the face style; toon shading reads separate `toonNormal`s (egg + broad forms) plus a per-vertex `toonCavity` drawn in the shadow tone (lid creases, nostrils, lip line), and the outline skips face creases | Real geometry (not paint) is what makes a bulb cast form and cast shadows in the sockets and under the brow, nose and lips — the point of light study. A +Z heightfield cannot fold, keeps the head height (BODY-01 heads tall) and keeps rigid skinning (every face vertex on `head`); a feature-focused grid keeps the triangle increase at +14 % (one draw call per figure as before). Small relief breaks a two-tone terminator into specks and makes inverted-hull strokes flicker, so cel shading uses the smooth forms and the hull ignores creases that the cel shading smooths over; with only the smooth forms anime faces would nearly vanish in cel shading (supervisor review), so the few cavities an illustrator would draw (lash/lid line, nostrils, mouth line) are baked per vertex and always take the shadow tone. The preset → face mapping needs no scene-schema change; custom proportions keep their preset's face. Generic types only — no character likeness (ADR-011) | Accepted (S2; owner request via the supervisor) |
 | 062 | **"My presets" — personal figure presets per account** (owner request 2026-11-27: "when a user finishes shaping a figure, save that preset as their own to reuse in the future"; decisions by the supervisor): stored in a new `figure_preset` table (jsonb document `FigurePresetData` v1, ≤ 16 KB) owned by the user, up to 50 per user (`MAX_PRESETS_PER_USER`, same per-user row lock as workspaces, `409 PRESET_LIMIT_REACHED`); a preset = base body preset id + full proportions + material, optionally the pose and hands (PosePreset fields with `includesHands`); never imported models, names, placement, heading, visibility or locks; `GET/POST /api/presets`, `PATCH` (rename) / `DELETE /api/presets/:id` with the workspace routes' rules; validated on write, read and apply; fetched on first need and kept in memory, one request per save/rename/delete, never autosaved; guests get a sign-in prompt | In the account (not the browser), presets follow the user to every workspace and device, which is what "reuse in the future" asks for. Saving the base preset id keeps its face and defaults while the full proportions keep the shape even if preset values are tuned later (applied back as sparse overrides). A versioned, clamped, size-capped document keeps old presets loadable and the table small; the list costs one query per editor session only when needed (free tier: Vercel invocations, Neon egress), and previews are drawn from the data, so no images are stored. Sharing, import/export and server thumbnails are out of scope | Accepted (S5; owner request via the supervisor) |
+| 063 | **Pose from keypoints = a deterministic fitter over the semantic skeleton** (owner request 2026-11-30: "a second agent lets the user input a photo with a pose, infers the coordinates from it and builds the pose on the model"; contract and split by the supervisor — S2 fits, S5 detects): a detector-agnostic `DetectedPose` v1 (27 named keypoints as image fractions with optional relative depth and confidence, view label, hand shapes, airborne flag) with a lenient `parseDetectedPose`; `fitPoseFromKeypoints(detected, layout)` lifts the keypoints (Taylor's weak-perspective depth; signs from depth hints, view label, facing cues and range of motion), aims every bone, then refines with Levenberg–Marquardt on the reprojection error, the depth hints, a relaxed-pose prior and the view label's yaw (sparse analytic Jacobians from `dofMotion`, ROM-clamped steps, several starts); it returns a `PosePreset` without the camera yaw plus the camera direction in the figure's heading frame, and the store gains `viewFigureFrom` | No key, model download or dependency: the fit works on any detector's keypoints (an LLM today, an on-device detector later), on every body preset and imported skeleton, and stays inside the range of motion by construction. Reusing `PosePreset` keeps undo, locks, grounding and heading identical to the preset buttons; removing the yaw keeps the figure where it is and turns the camera instead ("match the photo's camera angle"). 2D positions are trusted and depth is only a hint, because detector depth is coarse; several starts (scale, torso, per-limb depth flips) avoid the mirrored-limb local minima that a single descent falls into | Accepted (S2; owner request via the supervisor) |

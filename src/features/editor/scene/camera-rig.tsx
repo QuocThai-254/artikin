@@ -13,7 +13,7 @@ import {
   isFactoryCameraPlacement,
 } from "../lib/framing";
 import { useEditor, useEditorStore } from "../store/context";
-import type { ViewPreset } from "../store/editor-store";
+import type { EditorState, ViewPreset } from "../store/editor-store";
 import { useInteraction } from "./interaction";
 import { applyLens, fovFromFocalLength } from "./three-helpers";
 
@@ -159,12 +159,15 @@ export function CameraRig() {
     invalidate();
   };
 
-  /** The framing of `scope` seen along `direction` (target → camera), for the current lens and canvas. */
-  const frame = (scope: FramingScope, direction: Direction) => {
+  /**
+   * The framing of `scope` seen along `direction` (target → camera), for the current lens and canvas;
+   * `state` overrides what is framed (e.g. one figure).
+   */
+  const frame = (scope: FramingScope, direction: Direction, state?: Pick<EditorState, "scene" | "selection">) => {
     const { size: canvas, gl } = getThree();
     if (!(canvas.width > 0 && canvas.height > 0)) return null;
     const fit = fitView({
-      sets: framingSets(store.getState(), scope, {
+      sets: framingSets(state ?? store.getState(), scope, {
         width: canvas.width,
         height: canvas.height,
         overlayRight: topRightOverlayWidth(gl.domElement),
@@ -294,6 +297,20 @@ export function CameraRig() {
       else {
         const dir = new THREE.Vector3(...clampPolar(direction, MIN_POLAR));
         animateTo(c.target.clone().add(dir.multiplyScalar(camera.position.distanceTo(c.target))), c.target.clone());
+      }
+    } else if (command.kind === "look") {
+      // One figure head-to-toe, with its floor contact, from the requested direction (e.g. a photo's).
+      const fit = frame("selection", command.direction, {
+        scene: store.getState().scene,
+        selection: { kind: "mannequin", mannequinId: command.mannequinId },
+      });
+      if (!fit) return;
+      autoView.current = null;
+      if (command.animate) animateTo(fit.position, fit.target);
+      else {
+        animation.current = null;
+        place(fit.position, fit.target);
+        saveCamera();
       }
     } else {
       // Frame selection: the selected joint, figure or bulb (every visible figure when none).

@@ -106,6 +106,7 @@
 | F15-AC3 | A user can never read, rename or delete another user's preset (404) | P0 | MYP-04, MYP-05 |
 | F15-AC4 | No preset request when the editor opens; guests get the sign-in prompt | P1 | MYP-06, MYP-11 |
 | F15-R | Validation and clamping, rename/delete with confirmation, imported-model figures take only the pose, accessibility | P1 | MYP-01, MYP-02, MYP-09, MYP-12 |
+| F16 · ARCH §9.12 | Photo keypoints → pose: the detection contract, a fit within the range of motion for every body and imported skeleton, the camera direction, applying in one undo step | P0 | POSEFIT-01…POSEFIT-10 |
 | §11 | Quota configurable (default 5) and returned by the API; names 1–60; ≤ 8 figures / ≤ 4 lights; scene ≤ 256 KB; thumbnail ≤ 300 KB; permanent delete; 30-day sessions | P0 | LIM-01…LIM-11, WS-03, DASH-06, AUTH-06, AUTH-14 |
 | §14 Performance, §3.3 | fps targets, landing initial JS ≤ 160 KB gzipped incl. framework (route-specific ≤ 20 KB), three.js only on editor routes, render on demand, interaction profile | P0 | PERF-01…PERF-09 |
 | Owner: free hosting | Public pages static, no server work for anonymous visitors, cacheable thumbnails, save budget, session cookie cache | P0 | COST-01…COST-06 |
@@ -675,6 +676,27 @@ project (`tests/e2e/compliance/user-guide.spec.ts`) and read the sources as text
 | DOC-01 | Owner request 2026-11-30, PROJECT §13.3 | S | P1 | — | Parse the guide's "Keyboard shortcut reference" and "Modifier keys while dragging" tables, the help dialog's `SHORTCUTS`, the keys `handleEditorKey` handles (mod + letter with its Shift variant, `case` keys, `VIEW_KEYS`) and the snap steps of the ring and turn gizmos | Every shortcut defined in code is in the table and every shortcut in the table exists in code; the modifier table has the help's "Shift + drag bulb" row, the joint-ring snap (5°) and fine factor (a quarter), the turn-ring snap (15°) and the Shift-drag of a figure | S6 (guide); S2 (shortcuts, gizmos) |
 | DOC-02 | Retrieval contract with S5's guide agent | S | P1 | — | Parse the guide's headings and sections | One `#` title, first; only `##` topics and `###` tasks; unique `###` titles; each `###` ≤ 300 words and opens with a bold UI label; HTML only as `<!-- keywords: … -->` comments; tables ≤ 4 columns | S6; S5 (Assistant section) |
 
+### 4.25 Pose from keypoints — ARCH §9.12 (POSEFIT)
+
+Unit tests (node, no network, no key): `src/lib/pose-estimation/keypoints.test.ts`, `fit.test.ts` and
+two store cases in `src/features/editor/store/editor-store.test.ts`. The round trips pose a figure with
+a pose preset, project its keypoints through a perspective camera with `synthesizeDetection` (seeded
+noise and dropped points), fit, and compare the joint positions after aligning the hips (16 joints,
+scaled to a 1.75 m figure). Thresholds sit above the measured values in ARCH §9.12, not at them.
+
+| ID | Source | Lvl | Pri | Preconditions | Steps | Expected | Owner / hooks |
+|---|---|---|---|---|---|---|---|
+| POSEFIT-01 | ARCH §9.12 | U | P0 | — | `parseDetectedPose` on valid, broken and partly bad detections | 27 keypoint names in the documented order with descriptions, `HAND_SHAPE_IDS` = `HAND_PRESETS` ids; a valid detection normalized in that order; a broken envelope (version, source, image size, keypoints) `INVALID` with its path; bad keypoints, views, hand shapes and descriptions dropped, clamped or truncated with a warning; `null` = absent; never throws | `keypoints.test.ts` (S2) |
+| POSEFIT-02 | F16-AC3 | U | P0 | Default body, detector noise (2D σ 1 %, depth σ 4 %) | 19 pose presets × front, back, left, ¾ front-left, ¾ back-right | Mean error < 3.5 cm, p90 < 5 cm, worst joint < 30 cm; root orientation mean < 9°, max < 25°; every result within the range of motion (`clampPose` no-op), finite, yaw 0, confidence in 0…1 | `fit.test.ts` (S2) |
+| POSEFIT-03 | F16-AC3 | U | P1 | Stress: 2D σ 1.5 %, depth σ 6 %, 10 % of keypoints dropped | 19 presets × ¾ front-left and back | Mean < 5.5 cm, p90 of the worst joint < 25 cm, at most 2 of 38 cases with a joint off by > 40 cm | `fit.test.ts` (S2) |
+| POSEFIT-04 | F2, F16-AC3 | U | P0 | Each of the 9 body presets | Contrapposto and sit-on-chair, ¾ view | Every case < 9 cm, mean < 4.5 cm | `fit.test.ts` (S2) |
+| POSEFIT-05 | F16-AC3, §9.11 | U | P1 | Imported-model layout (VRM 1.0 humanoid fixture) | 4 presets × front and left | Mean < 5 cm | `fit.test.ts` (S2) |
+| POSEFIT-06 | F16-AC3 | U | P0 | — | Fit the same detection twice; fit 15 garbage detections (random points, all at one point, extreme coordinates, a line) | Identical results; never NaN, always within the range of motion | `fit.test.ts` (S2) |
+| POSEFIT-07 | F16-AC3 | U | P0 | Front view without hip, knee, ankle, heel and toe keypoints; a detection with 3 keypoints | Fit | Legs neutral, listed in `unfitted` and `missing`, a warning about the legs; with 3 keypoints a neutral preset, confidence 0 and "Too few keypoints" | `fit.test.ts` (S2) |
+| POSEFIT-08 | F16-AC3 | U | P0 | Front view with every left/right label mirrored; level cameras at 0°, 60°, 90°, 135°, −100° | Fit | Labels swapped back (`labelsSwapped`, a warning), root orientation < 20°; `viewDirection` within 12° of the true camera direction | `fit.test.ts` (S2) |
+| POSEFIT-09 | F10, F16-AC3 | U | P1 | Hand shapes fist / point; an airborne jump | Fit with an id and a name | `includesHands` with the hand presets' fingers (none without hand shapes); category "sitting"; the jump is `grounded: false`, category "action", its feet > 10 cm above the floor when applied | `fit.test.ts` (S2) |
+| POSEFIT-10 | F16-AC3, F6 | U | P0 | A figure at x 1.2, z −0.4, heading 30° | `applyPosePreset` with a fitted preset; `viewFigureFrom` with its `viewDirection` (plus unknown figures, zero/NaN directions, view lock) | One undo step; position x/z and heading kept, pitch/roll from the preset, grounded, the fitted angles; a `look` camera command along the heading-turned direction; nothing for bad input; refused with the view-lock notice | `editor-store.test.ts` (S2) |
+
 ---
 
 ## 5. E2E harness design
@@ -1054,3 +1076,4 @@ Each gate also requires `npm run verify` green and the owner's own U/C/I cases f
 | 2026-11-27 | S2 | **Sculpted faces (owner request, PROJECT A12, ADR-061; S2 task FACE-01):** F1-R now covers the face; new unit tests MAN-16…22 (`src/lib/mannequin/mesh/face.test.ts`: preset → face style, male/female differences, symmetry, nose tip most forward, recessed sockets, lips between nose and chin, rigid skinning, triangle budget, head-size scaling, toon normals and cavities); VIS-01 wording; new VIS-09 (`docs/screenshots/faces/`). No new `data-testid`s and no E2E changes (the face is geometry only) |
 | 2026-11-27 | S5 | F15 "My presets" (owner request): §4.22 MYP-01…MYP-12 (`tests/e2e/api/presets-api.spec.ts`, `tests/e2e/editor/my-presets.spec.ts`, flag `myPresets` in `fixtures/features.ts`), F15 rows in the §2 matrix, the "My presets (F15)" row of §6.2, scope F1–F15. Run against a production build on localhost (12/12 green with the related existing specs) |
 | 2026-11-30 | S6 | User guide (owner request; PROGRESS task GUIDE-01): `docs/USER_GUIDE.md`; new §4.23 DOC-01 (shortcut and drag-modifier tables match the code) and DOC-02 (retrieval format for S5's guide agent) in `tests/e2e/compliance/user-guide.spec.ts` (server-free); §2 row "Owner: user guide"; §5.1 layout |
+| 2026-11-30 | S2 | Pose from keypoints (owner request, ARCH §9.12, ADR-063; PROGRESS task FIT-01): new §4.25 POSEFIT-01…POSEFIT-10 (unit: `src/lib/pose-estimation/keypoints.test.ts`, `fit.test.ts`; store: `editor-store.test.ts` — `viewFigureFrom` and applying a fitted preset) and the "F16 · ARCH §9.12" row of the §2 matrix. Synthetic round trips through `synthesizeDetection`, thresholds above the measured accuracy. No new `data-testid`s; no E2E changes (S5's AST-12/AST-13 cover the UI) |

@@ -2,9 +2,11 @@ import { describe, expect, it } from "vitest";
 import { getFigureModel, groundedHipsHeight } from "@/lib/mannequin/figure-model";
 import { forwardKinematics, rootTransformOf } from "@/lib/mannequin/kinematics";
 import { posedPositions } from "@/lib/mannequin/mesh/skin";
+import { applyPosePresetToPose } from "@/lib/mannequin/pose-math";
 import { MATERIAL_DEFAULT_COLORS } from "@/lib/mannequin/presets/body";
 import { HAND_FIST } from "@/lib/mannequin/presets/hand";
-import { POSE_T_POSE } from "@/lib/mannequin/presets/pose";
+import { POSE_SIT_ON_CHAIR, POSE_T_POSE } from "@/lib/mannequin/presets/pose";
+import { fitPoseFromKeypoints, synthesizeDetection } from "@/lib/pose-estimation";
 import { type Vec3, createDefaultScene } from "@/lib/scene";
 import { VIEW_LOCKED_NOTICE, createEditorStore, subscribeToDocument } from "./editor-store";
 
@@ -183,6 +185,70 @@ describe("editor store", () => {
     expect(s().loadDocument({ ...s().getDocument(), lock: { pose: false, lights: false, view: true } })).toBe(true);
     expect(s().turntable.enabled).toBe(false);
     expect(s().cameraCommand).toMatchObject({ kind: "set", position: s().camera.position });
+  });
+
+  it("viewFigureFrom frames one figure along a direction in its heading frame (POSEFIT-08)", () => {
+    const { s, figId, past } = setup();
+    s().setMannequinTransform(figId, { rotation: [0, 90, 0] });
+    const p0 = past();
+    // Heading 90°: the figure faces +X, so its front (+Z in the heading frame) is world +X.
+    s().viewFigureFrom(figId, [0, 0, 2]);
+    const command = s().cameraCommand;
+    expect(command).toMatchObject({ kind: "look", mannequinId: figId, animate: true });
+    if (command?.kind !== "look") return;
+    expect(command.direction[0]).toBeCloseTo(1, 6);
+    expect(command.direction[1]).toBeCloseTo(0, 6);
+    expect(command.direction[2]).toBeCloseTo(0, 6);
+    // From the figure's left and above, without animation.
+    s().viewFigureFrom(figId, [1, 1, 0], false);
+    const left = s().cameraCommand;
+    if (left?.kind !== "look") throw new Error("expected a look command");
+    expect(left.animate).toBe(false);
+    expect(left.direction[0]).toBeCloseTo(0, 6);
+    expect(left.direction[1]).toBeCloseTo(Math.SQRT1_2, 6);
+    expect(left.direction[2]).toBeCloseTo(-Math.SQRT1_2, 6);
+    expect(past()).toBe(p0);
+    // Unknown figures and degenerate directions are ignored; the view lock refuses the move.
+    s().viewFigureFrom("missing", [0, 0, 1]);
+    s().viewFigureFrom(figId, [0, 0, 0]);
+    s().viewFigureFrom(figId, [Number.NaN, 0, 1]);
+    expect(s().cameraCommand).toBe(left);
+    s().setLock({ view: true });
+    s().viewFigureFrom(figId, [0, 0, 1]);
+    expect(s().cameraCommand).toBe(left);
+    expect(s().notice).toMatchObject({ message: VIEW_LOCKED_NOTICE, group: "lock" });
+  });
+
+  it("a pose fitted from a photo applies as one undo step, keeping the figure's place and heading (POSEFIT-10)", () => {
+    const { s, figId, past } = setup();
+    s().setMannequinTransform(figId, { position: [1.2, 0, -0.4], rotation: [0, 30, 0] });
+    const figure = () => s().scene.mannequins[0];
+    const model = getFigureModel(figure().presetId, figure().proportions);
+    const pose = applyPosePresetToPose({}, POSE_SIT_ON_CHAIR);
+    const syn = synthesizeDetection(model.layout, pose, [-5, 0, 0], { azimuth: 45, elevation: 0 }, { noise: 0.01, depthNoise: 0.04, seed: 2 });
+    const fit = fitPoseFromKeypoints(syn.detection, model.layout);
+    const p0 = past();
+    s().applyPosePreset(figId, fit.preset);
+    const m = figure();
+    expect(past()).toBe(p0 + 1);
+    expect([m.transform.position[0], m.transform.position[2]]).toEqual([1.2, -0.4]);
+    const [pitch, , roll] = fit.preset.hips?.orientation ?? [0, 0, 0];
+    expect(m.transform.rotation[0]).toBeCloseTo(pitch, 6);
+    expect(m.transform.rotation[1]).toBeCloseTo(30, 6);
+    expect(m.transform.rotation[2]).toBeCloseTo(roll, 6);
+    expect(m.transform.position[1]).toBeCloseTo(groundedHipsHeight(model, m.pose, m.transform.rotation), 3);
+    for (const bone of ["leftUpperLeg", "rightLowerLeg", "spine", "head"] as const) {
+      expect(m.pose[bone] ?? [0, 0, 0]).toEqual(fit.preset.pose[bone] ?? [0, 0, 0]);
+    }
+    // The photo's camera angle, turned with the figure's heading.
+    s().viewFigureFrom(figId, fit.viewDirection);
+    const command = s().cameraCommand;
+    if (command?.kind !== "look") throw new Error("expected a look command");
+    const h = (30 * Math.PI) / 180;
+    const [x, y, z] = fit.viewDirection;
+    expect(command.direction[0]).toBeCloseTo(Math.cos(h) * x + Math.sin(h) * z, 6);
+    expect(command.direction[1]).toBeCloseTo(y, 6);
+    expect(command.direction[2]).toBeCloseTo(-Math.sin(h) * x + Math.cos(h) * z, 6);
   });
 
   it("per-figure lock only protects that figure", () => {
