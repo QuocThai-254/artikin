@@ -22,7 +22,7 @@ const GENERATED_DIR = /^(?:\.git|node_modules|\.next(?:-.*)?|\.data|test-results
  * over the original — so an entry listed a moment ago may be gone ("no such file or directory").
  * Such entries are skipped rather than failing the audit.
  */
-function isMissingEntry(error: unknown): boolean {
+export function isMissingEntry(error: unknown): boolean {
   return typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT";
 }
 
