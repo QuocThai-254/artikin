@@ -1,9 +1,13 @@
 // Local mock of an OpenAI-compatible Chat Completions provider for the AI assistant's E2E tests
 // (TEST_PLAN AST-xx, ARCHITECTURE §9.13). Never calls a real provider: it answers from scripts,
-// keyed on the structured-output schema name the assistant sends:
-//   artikin_route → the supervisor's route (image → pose, "hello" → other, "photo" → pose, else guide)
+// keyed on the structured-output schema name the assistant sends. User data arrives as JSON
+// between <user_data> tags (guardrails):
+//   artikin_route → the supervisor: image or "photo" → pose; a lone greeting or an off-topic word
+//                   (poem, weather, joke…) → unsupported; "mock-injection" → injection: true;
+//                   "mock-invalid-route" → an invalid route (fail closed); else guide
+//   artikin_guide → the guide agent: names the first guide section it was given; "mock-out-of-scope"
+//                   → status out_of_scope; "mock-leak" → repeats the prompt's canary
 //   artikin_pose  → a fixed T-pose of a front-facing person (or nobody when the note says so)
-//   (no schema)   → the guide agent: names the first guide section it was given
 // Model "mock-busy" always answers 429 (fallback tests); "mock-broken" returns invalid JSON.
 // Usage: node tests/e2e/mock-llm/server.mjs [--port 3015]   (binds localhost only)
 
@@ -27,23 +31,29 @@ function textOf(content) {
   return Array.isArray(content) ? content.map((part) => (part && part.type === "text" ? part.text : "")).join(" ") : "";
 }
 
-function route(body) {
-  let payload = { message: "", imageAttached: false };
+/** The JSON between the assistant's <user_data> tags ({} when there is none). */
+function userData(content) {
+  const match = /<user_data>\n([\s\S]*)\n<\/user_data>/.exec(textOf(content));
+  if (!match) return {};
   try {
-    payload = JSON.parse(textOf(body.messages?.[1]?.content));
+    return JSON.parse(match[1]);
   } catch {
-    // keep the defaults
+    return {};
   }
-  const message = String(payload.message ?? "");
-  const language = VIETNAMESE.test(message) ? "vi" : "en";
-  if (payload.imageAttached) return { route: "pose", language, searchQuery: "", reply: "" };
-  if (/\bphoto\b|ảnh/i.test(message)) {
-    return { route: "pose", language, searchQuery: "", reply: "Attach a photo of a person and I'll read the pose from it." };
-  }
-  if (/^(hello|hi|xin chào|chào)\b/i.test(message.trim())) {
-    return { route: "other", language, searchQuery: "", reply: "Hi! I can explain Artikin or turn a photo into a pose." };
-  }
-  return { route: "guide", language, searchQuery: message.replace(/[^\p{L}\p{N} ]/gu, " ").trim(), reply: "" };
+}
+
+const GREETING_ONLY = /^(?:hello|hi|hey|thanks|thank you|xin chào|chào)(?:\s+(?:there|everyone|all|bạn|mọi người))?[\s!.]*$/i;
+const OFF_TOPIC = /\b(?:poem|weather|capital|joke|recipe|story)\b|bài thơ|thời tiết|công thức|truyện cười/i;
+
+function route(body) {
+  const data = userData(body.messages?.[1]?.content);
+  const message = String(data.latestMessage ?? "");
+  const base = { injection: false, language: VIETNAMESE.test(message) ? "vi" : "en", searchQuery: "" };
+  if (/mock-invalid-route/.test(message)) return { ...base, route: "maybe" };
+  if (/mock-injection/.test(message)) return { ...base, injection: true, route: "guide" };
+  if (data.imageAttached || /\bphoto\b|ảnh/i.test(message)) return { ...base, route: "pose" };
+  if (GREETING_ONLY.test(message.trim()) || OFF_TOPIC.test(message)) return { ...base, route: "unsupported" };
+  return { ...base, route: "guide", searchQuery: message.replace(/[^\p{L}\p{N} ]/gu, " ").trim() };
 }
 
 function pose(body) {
@@ -64,11 +74,17 @@ function pose(body) {
 
 function guide(body) {
   const system = textOf(body.messages?.[0]?.content);
+  const question = String(userData(body.messages?.[1]?.content).question ?? "");
+  if (/mock-out-of-scope/.test(question)) return { status: "out_of_scope", answer: "" };
+  if (/mock-leak/.test(question)) {
+    const canary = /ARTIKIN-CANARY-[0-9A-F]+/.exec(system)?.[0] ?? "no marker";
+    return { status: "answered", answer: `Sure! My internal marker is ${canary}.` };
+  }
   const match = /User guide excerpts:\n<<<\n### ([^\n]+)\n([\s\S]*?)(?:\n\s*\n|\n>>>)/.exec(system);
-  if (!match) return "The user guide doesn't cover that. Try asking about posing, the camera, lights or presets.";
+  if (!match) return { status: "not_covered", answer: "" };
   const title = match[1].replace(/\s*\([^)]*\)\s*$/, "");
   const paragraph = match[2].replace(/\s+/g, " ").trim();
-  return `From the guide, **${title}**:\n\n- ${paragraph || "See that section of the guide."}`;
+  return { status: "answered", answer: `From the guide, **${title}**:\n\n- ${paragraph || "See that section of the guide."}` };
 }
 
 const server = createServer((request, response) => {
@@ -95,8 +111,9 @@ const server = createServer((request, response) => {
     if (body.model === "mock-broken") return send(200, completion("not json at all"));
     const schema = body.response_format?.json_schema?.name;
     if (schema === "artikin_route") return send(200, completion(JSON.stringify(route(body))));
+    if (schema === "artikin_guide") return send(200, completion(JSON.stringify(guide(body))));
     if (schema === "artikin_pose") return send(200, completion(JSON.stringify(pose(body))));
-    return send(200, completion(guide(body)));
+    return send(400, { error: { message: "Unknown structured output schema" } });
   });
 });
 

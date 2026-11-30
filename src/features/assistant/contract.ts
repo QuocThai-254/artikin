@@ -6,7 +6,12 @@ import type { DetectedPose } from "@/lib/pose-estimation/keypoints";
  * the workspace API's error body (`ApiErrorBody`) with the `AI_*` codes.
  */
 
-export type AssistantRoute = "guide" | "pose" | "other";
+/**
+ * `guide` — answered from the user guide; `pose` — a photo read as a pose (or a canned request for
+ * one); `unsupported` — refused with a fixed reply (`ASSISTANT_REPLIES.unsupported`): anything
+ * outside usage questions and photo → pose, and every attempt to change the assistant's rules.
+ */
+export type AssistantRoute = "guide" | "pose" | "unsupported";
 
 /** A photo for the pose agent: a JPEG, PNG or WebP data URL and its pixel size. */
 export interface AssistantImageInput {

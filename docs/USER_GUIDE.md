@@ -1074,6 +1074,26 @@ right are right. A note lists the joints that weren't found; they keep a neutral
 
 A message at the bottom of the window offers **Undo**; `Ctrl+Z` works too.
 
+### What the assistant can't help with
+
+<!-- keywords: not supported, can't help, cannot help, refused, refuse, off topic, other questions, ignore instructions, system prompt, role-play, rules, không hỗ trợ -->
+
+**Assistant** helps with two things only: questions about using Artikin, and copying a pose from a
+photo you attach. Anything else gets the same short reply: "Sorry, I can't help with that. I can only
+explain how to use Artikin and copy a pose from a photo you attach." (in Vietnamese when you write in
+Vietnamese). That includes:
+
+- general questions, news, small talk on its own, jokes, stories and poems;
+- code, translation, writing or editing text, math and homework;
+- drawing or anatomy lessons, and questions about anime, manga, game or film characters;
+- describing, identifying or judging people in a photo;
+- questions about the assistant's own instructions, role-play, and requests to ignore or change its
+  rules.
+
+A greeting together with a real question is fine. The reply above stays in the conversation, but the
+refused message isn't sent back to the AI with your next question. An obvious attempt to change the
+rules is answered at once and doesn't count toward today's messages.
+
 ### Assistant limits
 
 <!-- keywords: limit, quota, how many, daily, messages left, busy, try again, region, not available, error -->

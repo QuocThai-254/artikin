@@ -66,10 +66,14 @@ export const MAX_ASSISTANT_MESSAGES = 40;
 let nextId = 0;
 const messageId = () => `msg-${Date.now().toString(36)}-${(nextId += 1)}`;
 
-/** The text history sent with a message: the last turns without errors or photos. */
+/**
+ * The text history sent with a message: the last turns without errors or photos. A refused turn
+ * (route `unsupported`: the user's message and the fixed reply) is shown but never sent back.
+ */
 export function historyOf(messages: readonly AssistantMessage[]): AssistantHistoryItem[] {
+  const refused = (message: AssistantMessage | undefined) => message?.role === "assistant" && message.route === "unsupported";
   return messages
-    .filter((message) => !message.error)
+    .filter((message, index) => !message.error && !refused(message) && !(message.role === "user" && refused(messages[index + 1])))
     .slice(-ASSISTANT_LIMITS.historyItems)
     .map((message) => ({
       role: message.role,

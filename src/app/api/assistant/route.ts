@@ -7,19 +7,33 @@ import { jsonResponse, readJsonBody, withSession } from "@/server/http";
 
 /**
  * AI assistant API (PROJECT F16, ARCHITECTURE §9.13, §12): `POST` one message (and optionally a
- * photo) → the supervisor routes it to the guide agent, the pose agent or its own reply. Signed-in
- * users only; daily quotas per user and site; nothing is stored but the counters.
+ * photo) → the pre-filter and the supervisor admit usage questions (guide agent) and photos to
+ * turn into poses (pose agent); everything else gets the fixed refusal. Signed-in users only;
+ * daily quotas per user and site; nothing is stored but the counters.
  */
 export const runtime = "nodejs";
 // A vision call can take a while; the service starts no model call after 55 s.
 export const maxDuration = 60;
+
+/** E2E builds (never on Vercel) tell tests why a request was refused; production never does. */
+const E2E = process.env.NEXT_PUBLIC_E2E === "1";
 
 export const POST = withSession(async (request, { session }) => {
   const deps = getAssistantDeps();
   if (!deps.config.enabled) throw new AssistantNotConfiguredError();
   assertRegionAllowed(request.headers, deps.config.regionRestriction);
   const body = await readJsonBody(request, { maxBytes: ASSISTANT_LIMITS.requestBytes });
-  return jsonResponse(await askAssistant(session.user.id, body, deps));
+  let refusal: string | undefined;
+  const response = jsonResponse(
+    await askAssistant(session.user.id, body, {
+      ...deps,
+      onRefusal: (reason) => {
+        refusal = reason;
+      },
+    }),
+  );
+  if (E2E && refusal) response.headers.set("x-artikin-refusal", refusal);
+  return response;
 });
 
 /** `GET` → `{ usage }`: today's counters, so the panel can show what is left before a message. */

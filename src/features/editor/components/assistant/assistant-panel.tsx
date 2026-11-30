@@ -202,7 +202,16 @@ function MessageItem({ message, isLast, onRetry }: { message: AssistantMessage; 
     );
   }
   return (
-    <li data-testid="assistant-message" data-role="assistant" data-route={message.route} className="max-w-[94%] text-sm leading-relaxed text-foreground/90">
+    <li
+      data-testid="assistant-message"
+      data-role="assistant"
+      data-route={message.route}
+      className={cn(
+        "max-w-[94%] text-sm leading-relaxed",
+        // Refusals are fixed texts; muted so they read as a notice rather than an answer.
+        message.route === "unsupported" ? "text-muted-foreground" : "text-foreground/90",
+      )}
+    >
       <SafeMarkdown text={message.text} />
       {message.pose && <PoseResult message={message} />}
     </li>

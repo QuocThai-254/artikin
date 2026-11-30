@@ -2,7 +2,8 @@ import "server-only";
 
 import { z } from "zod";
 
-import { ASSISTANT_LIMITS, type AssistantResponse } from "@/features/assistant/contract";
+import { ASSISTANT_LIMITS, type AssistantResponse, type AssistantRoute } from "@/features/assistant/contract";
+import { type AssistantReplyKey, cannedReply } from "@/features/assistant/replies";
 import { db as appDb, type Database } from "@/lib/db";
 
 import {
@@ -14,19 +15,23 @@ import {
   ValidationError,
 } from "../errors";
 import { type AssistantConfig, getAssistantConfig } from "./config";
+import { createCanary } from "./guard";
 import { type LoadedGuide, answerFromGuide, loadGuide } from "./guide";
 import { validateAssistantImage } from "./image";
 import { InvalidModelOutputError } from "./json";
 import { LlmChainError } from "./llm";
 import { readPoseFromImage } from "./pose-agent";
+import { screenRequest } from "./prefilter";
 import { consumeAssistantQuota, readAssistantUsage } from "./quota";
-import { runSupervisor } from "./supervisor";
+import { guessLanguage, runSupervisor } from "./supervisor";
 
 /**
- * Orchestrates one assistant request (ARCHITECTURE §9.13): validate → count the chat quota →
- * supervisor → guide agent, pose agent (after counting the pose quota) or the supervisor's own
- * reply. Nothing is stored except the daily counters; images and messages only pass through to
- * the configured AI provider.
+ * Orchestrates one assistant request (ARCHITECTURE §9.13): validate → pre-filter (guardrail layer
+ * 0; a blocked request costs no model call and no quota) → count the chat quota → supervisor
+ * (layer 1) → guide agent (layer 2) or pose agent (layer 3, after counting the pose quota). Every
+ * reply that no agent writes is a fixed text (`ASSISTANT_REPLIES`), so injected text never reaches
+ * the user through a refusal. Refusals are logged by reason code only. Nothing is stored except
+ * the daily counters; images and messages only pass through to the configured AI provider.
  */
 
 /** No model call starts later than this after the request began (the route allows 60 s). */
@@ -34,10 +39,8 @@ export const ASSISTANT_DEADLINE_MS = 55_000;
 /** The supervisor's share, so a slow router still leaves time for the answer. */
 const SUPERVISOR_BUDGET_MS = 15_000;
 
-const OTHER_REPLY = "I can explain how to use Artikin and turn a photo into a pose. What would you like to do?";
-const PHOTO_REQUEST_REPLY = "Attach a photo of a person (a drawing, mannequin or 3D render works too) and I'll read the pose from it.";
-const PHOTO_READING_OFF_REPLY = "Reading poses from photos isn't set up on this site yet.";
 const POSE_UNREADABLE_MESSAGE = "The assistant couldn't read a pose from this photo. Please try again or use another photo.";
+const GUIDE_UNREADABLE_MESSAGE = "The assistant couldn't answer this time. Please try again.";
 
 const RequestSchema = z
   .object({
@@ -85,13 +88,15 @@ export function parseAssistantRequest(body: unknown): AssistantRequest {
 }
 
 /** Maps model-chain failures to the API's error responses. */
-export function toAssistantError(error: unknown): unknown {
+export function toAssistantError(error: unknown, route: AssistantRoute = "pose"): unknown {
   if (error instanceof LlmChainError) {
     if (error.kind === "busy") return new AssistantBusyError(error.retryAfterSeconds);
     if (error.kind === "timeout") return new AssistantTimeoutError();
     return new AssistantProviderError();
   }
-  if (error instanceof InvalidModelOutputError) return new AssistantProviderError(POSE_UNREADABLE_MESSAGE);
+  if (error instanceof InvalidModelOutputError) {
+    return new AssistantProviderError(route === "guide" ? GUIDE_UNREADABLE_MESSAGE : POSE_UNREADABLE_MESSAGE);
+  }
   return error;
 }
 
@@ -101,6 +106,16 @@ export interface AssistantServiceDeps {
   fetch?: typeof fetch;
   now?: () => number;
   loadGuide?: () => Promise<LoadedGuide>;
+  /** Told why a request was refused, e.g. `prefilter:en-ignore-instructions` (E2E builds expose it). */
+  onRefusal?: (reason: string) => void;
+}
+
+/** Logs a refusal by its reason code only, never the message. */
+function refusalLogger(deps: AssistantServiceDeps): (reason: string) => void {
+  return (reason) => {
+    console.info(`[assistant] refused: ${reason}`);
+    deps.onRefusal?.(reason);
+  };
 }
 
 export async function askAssistant(userId: string, body: unknown, deps: AssistantServiceDeps): Promise<AssistantResponse> {
@@ -113,45 +128,70 @@ export async function askAssistant(userId: string, body: unknown, deps: Assistan
   }
 
   const now = deps.now ?? Date.now;
+  const refuse = refusalLogger(deps);
+  const usageNow = async () => readAssistantUsage(deps.db, userId, config.limits, new Date(now()));
+  const canned = async (route: AssistantRoute, key: AssistantReplyKey, language: string): Promise<AssistantResponse> => ({
+    route,
+    reply: cannedReply(key, language),
+    language,
+    usage: await usageNow(),
+  });
+
+  // Layer 0: before any model call and before the quota.
+  const screened = screenRequest({
+    message: request.message,
+    history: request.history ?? [],
+    ...(request.figure ? { figure: request.figure } : {}),
+  });
+  if (screened.droppedHistory > 0) console.info(`[assistant] dropped ${screened.droppedHistory} history item(s): prefilter`);
+  if (screened.blockedBy) {
+    refuse(`prefilter:${screened.blockedBy}`);
+    return canned("unsupported", "unsupported", guessLanguage(screened.message));
+  }
+
   const started = now();
   const deadline = started + ASSISTANT_DEADLINE_MS;
   const llm = { ...(deps.fetch ? { fetch: deps.fetch } : {}), now, deadline };
   await consumeAssistantQuota(deps.db, { userId, kind: "chat", limits: config.limits, now: new Date(started) });
 
-  const history = request.history ?? [];
+  // Layer 1: only usage questions and photo → pose get through.
   const decision = await runSupervisor(
     config.chains.supervisor,
-    { message: request.message, hasImage: image !== undefined, history, photoReading: config.poseEnabled },
+    { message: screened.message, hasImage: image !== undefined, history: screened.history, photoReading: config.poseEnabled },
     { ...llm, deadline: Math.min(deadline, started + SUPERVISOR_BUDGET_MS) },
-  );
-
-  const respond = async (rest: Omit<AssistantResponse, "usage" | "language">): Promise<AssistantResponse> => ({
-    ...rest,
-    language: decision.language,
-    usage: await readAssistantUsage(deps.db, userId, config.limits, new Date(now())),
+  ).catch((error: unknown) => {
+    throw toAssistantError(error, "guide");
   });
+  const language = decision.language;
+  if (decision.route === "unsupported") {
+    refuse(`supervisor:${decision.refusal ?? "out-of-scope"}`);
+    return canned("unsupported", "unsupported", language);
+  }
+  if (decision.route === "pose" && !image) {
+    return canned("pose", config.poseEnabled ? "attachPhoto" : "photoReadingOff", language);
+  }
 
+  const canary = createCanary();
   try {
-    if (decision.route === "other") {
-      return await respond({ route: "other", reply: decision.reply || OTHER_REPLY });
-    }
-    if (decision.route === "pose" && !image) {
-      const fallback = config.poseEnabled ? PHOTO_REQUEST_REPLY : PHOTO_READING_OFF_REPLY;
-      return await respond({ route: "pose", reply: decision.reply || fallback });
-    }
     if (decision.route === "pose" && image) {
+      // Layer 3: the note is data; "no person" and unusable descriptions get fixed texts.
       await consumeAssistantQuota(deps.db, { userId, kind: "pose", limits: config.limits, now: new Date(now()) });
       const reading = await readPoseFromImage(
         config.chains.vision,
-        { image, message: request.message, language: decision.language },
-        llm,
+        { image, message: screened.message, language },
+        { ...llm, canary },
       );
-      return await respond({
+      if (!reading.found || !reading.pose) {
+        return { ...(await canned("pose", "noPerson", language)), ...(reading.warnings.length > 0 ? { warnings: reading.warnings.slice(0, 20) } : {}) };
+      }
+      return {
         route: "pose",
-        reply: reading.reply,
-        ...(reading.pose ? { pose: reading.pose } : {}),
+        reply: reading.description || cannedReply("poseRead", language),
+        language,
+        pose: reading.pose,
         ...(reading.warnings.length > 0 ? { warnings: reading.warnings.slice(0, 20) } : {}),
-      });
+        usage: await usageNow(),
+      };
     }
     let guide: LoadedGuide;
     try {
@@ -160,21 +200,27 @@ export async function askAssistant(userId: string, body: unknown, deps: Assistan
       console.error(`[assistant] The user guide could not be loaded: ${error instanceof Error ? error.name : "unknown"}`);
       throw new AssistantNotConfiguredError("The user guide isn't available on this server.");
     }
+    // Layer 2: history and question as data, a status, and the canary check.
     const answer = await answerFromGuide(
       config.chains.guide,
       guide,
       {
-        message: request.message,
+        message: screened.message,
         searchQuery: decision.searchQuery,
-        language: decision.language,
-        history,
-        ...(request.figure ? { figure: request.figure } : {}),
+        language,
+        history: screened.history,
+        ...(screened.figure ? { figure: screened.figure } : {}),
       },
-      llm,
+      { ...llm, canary },
     );
-    return await respond({ route: "guide", reply: answer.reply });
+    if (answer.leaked || answer.status === "out_of_scope") {
+      refuse(answer.leaked ? "guide:leak" : "guide:out-of-scope");
+      return await canned("unsupported", "unsupported", language);
+    }
+    if (!answer.reply) return await canned("guide", "notCovered", language);
+    return { route: "guide", reply: answer.reply, language, usage: await usageNow() };
   } catch (error) {
-    const mapped = toAssistantError(error);
+    const mapped = toAssistantError(error, decision.route);
     if (mapped instanceof AppError) throw mapped;
     throw error;
   }

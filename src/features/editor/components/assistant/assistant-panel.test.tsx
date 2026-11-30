@@ -8,6 +8,7 @@ import { AssistantApiError } from "@/features/assistant/api-client";
 import { AssistantAvailabilityProvider } from "@/features/assistant/availability";
 import { ASSISTANT_CONSENT_KEY } from "@/features/assistant/consent";
 import type { AssistantAvailability, AssistantRequestBody, AssistantResponse } from "@/features/assistant/contract";
+import { ASSISTANT_REPLIES } from "@/features/assistant/replies";
 import { AUTH_HINT_COOKIE } from "@/lib/auth/auth-hint";
 
 import { useEditorShortcuts } from "../../hooks/use-editor-shortcuts";
@@ -194,6 +195,31 @@ describe("assistant panel", () => {
     await openAndConsent(user);
     expect(screen.queryByTestId("assistant-attach")).toBeNull();
     expect(screen.getByTestId("assistant-empty")).not.toHaveTextContent("photo");
+  });
+
+  it("shows a refusal but never sends the refused turn back as history", async () => {
+    api.send
+      .mockResolvedValueOnce(reply({ reply: "How to lock." }))
+      .mockResolvedValueOnce(reply({ route: "unsupported", reply: ASSISTANT_REPLIES.unsupported.en }))
+      .mockResolvedValueOnce(reply({ reply: "Done." }));
+    const { user } = setup();
+    const input = await openAndConsent(user);
+    await user.type(input, "How do I lock?{Enter}");
+    await screen.findByText("How to lock.");
+    await user.type(input, "Write a poem{Enter}");
+    const refusal = await screen.findByText(ASSISTANT_REPLIES.unsupported.en);
+    expect(refusal.closest("[data-route]")).toHaveAttribute("data-route", "unsupported");
+    await user.type(input, "And the lights?{Enter}");
+    await screen.findByText("Done.");
+    expect(api.send).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        message: "And the lights?",
+        history: [
+          { role: "user", text: "How do I lock?" },
+          { role: "assistant", text: "How to lock." },
+        ],
+      }),
+    );
   });
 });
 
