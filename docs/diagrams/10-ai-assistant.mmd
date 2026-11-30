@@ -1,0 +1,34 @@
+sequenceDiagram
+  autonumber
+  actor U as User
+  participant P as Assistant panel (browser)
+  participant R as POST /api/assistant
+  participant Q as ai_usage (Postgres)
+  participant S as Supervisor model
+  participant G as Guide model
+  participant V as Vision model
+  participant F as Pose fitter (browser, S2)
+  U->>P: question, or a photo
+  P->>P: photo downscaled to 1280 px, JPEG 0.85 (EXIF dropped)
+  P->>R: message, photo, last turns, selected figure
+  R->>R: session, region, body cap, zod, image check
+  R->>Q: chat +1 for the user and the site (conditional upsert)
+  R->>S: route this message (structured output)
+  S-->>R: route, language, English search query, reply
+  alt guide
+    R->>R: BM25 over the USER_GUIDE.md tasks, excerpts within 2,500 tokens
+    R->>G: excerpts and the question
+    G-->>R: answer in the user's language
+  else pose, with a photo
+    R->>Q: pose +1
+    R->>V: photo and the keypoint prompt (0 to 1000 coordinates)
+    V-->>R: keypoints, view, hand shapes, description
+    R->>R: to DetectedPose, parseDetectedPose
+  else other, or pose without a photo
+    R->>R: the supervisor's reply
+  end
+  R-->>P: route, reply, language, pose, today's usage
+  P->>F: fitPoseFromKeypoints(pose, the figure's layout)
+  F-->>P: PosePreset, view direction, missing joints, warnings
+  U->>P: Apply, Add as new figure, match the camera
+  P->>P: applyPosePreset or addFigureFromPreset (one undo step), viewFigureFrom

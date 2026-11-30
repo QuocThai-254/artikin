@@ -13,3 +13,9 @@ erDiagram
     integer count
     bigint last_request "epoch ms"
   }
+  ai_usage {
+    text scope PK "user:<id> or global"
+    date day PK "UTC day"
+    text kind PK "chat or pose"
+    integer count "conditional upsert"
+  }

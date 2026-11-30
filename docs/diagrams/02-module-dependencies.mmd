@@ -6,7 +6,7 @@ flowchart TB
     rAuth["(auth) · sign-in, sign-up"]
     rDash["(app) · workspaces dashboard"]
     rEd["editor · editor/[workspaceId]"]
-    rApi["api/auth · api/workspaces · api/presets"]
+    rApi["api/auth · api/workspaces · api/presets · api/assistant"]
   end
   subgraph features["src/features · UI by domain"]
     direction TB
@@ -14,9 +14,10 @@ flowchart TB
     fEd["editor<br/>store · scene · components<br/>persistence · model-import"]
     fWs["workspaces<br/>dashboard · API contract · API client"]
     fPre["figure-presets<br/>API contract · API client"]
+    fAi["assistant<br/>API contract · client · consent · photo pipeline"]
   end
   comps["src/components<br/>site chrome · shadcn/ui"]
-  server["src/server<br/>workspace & preset services · HTTP helpers · errors"]
+  server["src/server<br/>workspace & preset services · AI assistant<br/>HTTP helpers · errors"]
   subgraph lib["src/lib · shared, mostly pure TypeScript"]
     direction TB
     lAuth["auth<br/>Better Auth server + client"]
@@ -33,6 +34,7 @@ flowchart TB
   features --> lib
   fEd --> fWs
   fEd --> fPre
+  fEd --> fAi
   server --> lib
   proxy --> lAuth
   lAuth --> lDb

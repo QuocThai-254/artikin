@@ -22,7 +22,7 @@
 3. [Goals, non-goals & success metrics](#3-goals-non-goals--success-metrics)
 4. [Target users & personas](#4-target-users--personas)
 5. [Key user journeys](#5-key-user-journeys)
-6. [Feature specification (F1–F15)](#6-feature-specification-f1f15)
+6. [Feature specification (F1–F16)](#6-feature-specification-f1f16)
 7. [Mannequin anatomy: bones & range of motion](#7-mannequin-anatomy-bones--range-of-motion)
 8. [Body presets & materials](#8-body-presets--materials)
 9. [Lighting model (artist's view)](#9-lighting-model-artists-view)
@@ -134,7 +134,7 @@ oriented, with a one-click lock**.
 | J6 | Guest → account | Guest has a draft → **Save to cloud** → sign up → the draft becomes the user's first workspace and opens in the editor. |
 | J7 | Locked inspection & drawing | User finishes a pose → presses **L** (pose, lights and view freeze — draw from this exact angle) → presses **V** to free only the camera → orbits and drags across the figure → nothing changes (pose and lights intact) → presses **L** again to unlock everything. |
 
-## 6. Feature specification (F1–F15)
+## 6. Feature specification (F1–F16)
 
 Priority: **P0** = must ship in v1 · **P1** = should ship in v1 · **P2** = roadmap (not in v1 unless time allows).
 
@@ -348,6 +348,47 @@ own preset to reuse later.
   says so before saving.
 - A user can never read, rename or delete another user's preset (API answers 404).
 - Opening the editor makes no preset request; the list is fetched when first needed.
+
+### F16 — AI assistant: usage help and photo → pose (P1; owner request 2026-11-30)
+
+The owner asked (2026-11-30) for a multi-task agent: a supervisor model sorts each question;
+questions about using the app go to a small model that answers from a user guide, and a photo with a
+pose goes to a multimodal model that reads the body's coordinates and builds the pose on a figure.
+
+- **Assistant** in the editor toolbar (**More actions → Assistant** below `md`), shown only when the
+  site has an AI provider configured (none by default; the owner adds a key, A14).
+- A panel beside the viewport (docked over the Properties panel on wide screens, floating on smaller
+  ones): the conversation, a message box (**Enter** sends, **Shift+Enter** adds a line, up to 2,000
+  characters) and **Attach a photo** (or paste / drop one; JPEG, PNG or WebP). **Escape** closes it.
+- A **supervisor** model routes every message:
+  - questions about using Artikin → the **guide agent** answers in the user's language from
+    `docs/USER_GUIDE.md` only, keeps the app's English labels and says when the guide doesn't cover
+    something;
+  - a photo of a person (a drawing, mannequin or 3D render works too) → the **pose agent** reads 27
+    body keypoints, the camera's view, the hand shapes and whether the person is airborne;
+  - anything else gets a short friendly reply; asking for a pose without a photo asks for one.
+- Pose result: the photo with the detected skeleton (the subject's left side amber, right side blue)
+  and the fitted figure's joints, notes about joints that weren't found, then **Apply to <figure>**
+  (the selected figure, else the first; one undo step; keeps its place and heading; disabled while its
+  pose is locked), **Add as new figure** ("Pose from photo", the default wooden mannequin; 8-figure
+  limit) and **Match the photo's camera angle** (respects the view lock). A toast offers **Undo**.
+- Guests see "Sign in to use the assistant" with sign-in / sign-up links back to the editor.
+- Before the first message a one-time notice names the AI provider(s), says that free tiers may have
+  people review messages and use them to improve the provider's products, and asks not to send
+  personal or sensitive information and to crop or blur faces in photos.
+- Daily limits per user and for the whole site (§11); the panel shows what is left today.
+
+**Acceptance criteria**
+- Without an AI key there is no Assistant button or menu item, and the API answers
+  `503 AI_NOT_CONFIGURED`.
+- "How do I lock the pose?" — also asked in Vietnamese — is answered from the guide's lock section.
+- A photo of a person gives a pose that applies to a figure in one undo step and is undone from the
+  toast; **Add as new figure** adds one figure in one undo step.
+- Keys typed in the panel never reach the editor's shortcuts (Delete never removes a figure).
+- At a daily limit the panel says when it resets (`429 AI_QUOTA_REACHED`); when every model is
+  rate-limited it says the assistant is busy and when to retry (`503 AI_BUSY`); requests from a
+  restricted region get `403 AI_REGION_UNAVAILABLE`.
+- No message, photo or reply is stored or logged.
 
 ## 7. Mannequin anatomy: bones & range of motion
 
@@ -568,6 +609,11 @@ Additional rules:
 - Personal figure presets (F15): `MAX_PRESETS_PER_USER` (server configuration, **default 50**),
   returned by the API like the workspace quota; name 1–60 characters; a preset document ≤ 16 KB.
   Deleting a preset is permanent after confirmation; figures already made with it stay as they are.
+- AI assistant (F16): per user and UTC day `AI_USER_DAILY_CHAT_LIMIT` messages (**default 40**) and
+  `AI_USER_DAILY_POSE_LIMIT` photo readings (**default 10**); for the whole site
+  `AI_GLOBAL_DAILY_CHAT_LIMIT` (**400**) and `AI_GLOBAL_DAILY_POSE_LIMIT` (**40**), which keeps usage
+  inside the providers' free quotas. A message ≤ 2,000 characters with up to 6 earlier turns; a photo
+  ≤ 1.5 MB with its longest side ≤ 2,048 px (the browser sends ≤ 1,280 px).
 
 ## 12. Guest mode
 
@@ -665,6 +711,14 @@ Shortcuts are disabled while typing in inputs.
   address and user agent, as recorded by the auth library), the user's workspaces and their personal
   figure presets (body, proportion, material and pose values — no images, no model files).
 - No advertising or third-party tracking cookies in v1; only the essential session cookie.
+- AI assistant (F16, optional): a message, up to 6 earlier turns, the selected figure's name and lock
+  state and an attached photo — downscaled to ≤ 1,280 px and re-encoded as JPEG in the browser, which
+  drops EXIF and GPS metadata — are sent to the configured AI provider to write the answer. Artikin
+  stores none of it, only daily counters per user (`ai_usage`: user, day, kind, count); logs hold
+  error classes only. The conversation lives in the browser tab and is gone on reload.
+- On free AI tiers the provider may have people review inputs and outputs and use them to improve its
+  products: the panel says so before the first message and asks users not to send personal or
+  sensitive information and to avoid identifiable people in photos (crop or blur faces).
 - Account deletion (cascade-deletes workspaces and presets) is P2; until then the owner can delete on
   request.
 
@@ -685,12 +739,13 @@ Shortcuts are disabled while typing in inputs.
 | A11 | Compliance | Personal project with strict rules: separation from any workplace code/data/accounts, localhost-only servers, no external services or account sign-ups by agents, permissive OSS licenses only, original assets only (rules in AGENTS.md → Compliance & safety). |
 | A12 | Faces | Owner request (2026-11-27): "add a nose and eye sockets to the mannequin" and "also add lips; each existing model gets its own style of eye sockets, nose and mouth, for male and female models". Every body preset now has a generic sculpted face style (§8.1, ARCHITECTURE ADR-061): real relief geometry, neutral expression, eyes and mouth closed. Expressions, hair and clothing stay out of scope (§3.2); no character likeness (§15). |
 | A13 | My presets (F15) | Owner feature of 2026-11-27, decisions by the supervisor: presets are stored per **account** in the database (every workspace and device), up to 50 per user (configurable); a preset always holds the body (base body preset, full proportions, material) and optionally the pose and hands; imported models, figure names, placement, heading, visibility and locks are never saved; the document is versioned (`version: 1`); the list loads on first need, saves are never automatic; no sharing, import/export or stored thumbnails. |
+| A14 | AI assistant (F16) | Owner request of 2026-11-30 (a supervisor model routes each question: usage questions to a small model answering from a user guide, a photo with a pose to a multimodal model that reads the coordinates and builds the pose), decisions by the supervisor: OpenAI-compatible providers over plain `fetch` — Google Gemini first, OpenRouter and Groq as optional fallbacks, or any custom endpoint — with model chains that fall back on rate limits, outages and timeouts; sign-in required; daily quotas per user and for the site; nothing stored but the counters; the free tiers' region rule (EEA, Switzerland and UK refused while `AI_REGION_RESTRICTION=on`); a one-time disclosure before the first message; photos downscaled and re-encoded in the browser; the keypoints are fitted to the figure in the browser (S2's fitter). The owner creates the keys with personal accounts; agents never sign up anywhere or call a provider (tests use a local mock). |
 
 ## 18. Roadmap & out of scope
 
 | Version | Items |
 |---|---|
-| **v1 (this build)** | F1–F14 (P0 + P1); F15 My presets added on the owner's request (2026-11-27). |
+| **v1 (this build)** | F1–F14 (P0 + P1); F15 My presets added on the owner's request (2026-11-27); F16 AI assistant (owner request 2026-11-30; optional, needs an AI key from the owner). |
 | v1.1 | **Import your own model (VRM 1.0/0.x, Mixamo-style GLB)** — mapped through the VRM humanoid bones (1:1 with Artikin's bone names) so ROM limits, IK, lights and lock keep working; files stay **local to the browser** (IndexedDB), never uploaded or shared; the user must own the rights (e.g. models made with VRoid Studio or licensed by their author) — planned as the compliant answer to the owner's wish for character-like models (owner may redirect). Also: lighting presets; spot/sun lights; ROM profile *Flexible*; chibi preset; save custom poses per user (done early: F15 My presets saves body and pose); read-only share links; Vietnamese UI; password reset & email verification (email provider such as Resend); account deletion; optional original anime/tokusatsu-style accessory kit (generic hair, cloak, armor — no copied designs). |
 | v2 | Props (chair, box, stick/sword); reference-image overlay; perspective/grid overlays for drawing; depth/normal/line-art export; mobile touch posing; collaboration. |
 

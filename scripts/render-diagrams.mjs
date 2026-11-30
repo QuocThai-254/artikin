@@ -26,13 +26,14 @@ const DIAGRAMS = [
   ["02-module-dependencies", "Module dependencies"],
   ["03-request-routing", "Request routing"],
   ["04-data-model", "Data model"],
-  ["05-auth-support-tables", "Standalone auth tables"],
+  ["05-standalone-tables", "Standalone tables (auth, assistant usage)"],
   ["06-sign-in-flow", "Sign-in and session check"],
   ["07-editor-architecture", "Editor architecture"],
   ["08-interaction-states", "Editor interaction states"],
   ["09-model-import", "Importing your own model"],
-  ["10-cloud-autosave", "Cloud autosave and conflicts"],
-  ["11-deployment", "Build and deployment"],
+  ["10-ai-assistant", "AI assistant request"],
+  ["11-cloud-autosave", "Cloud autosave and conflicts"],
+  ["12-deployment", "Build and deployment"],
 ];
 
 const MERMAID_CONFIG = {

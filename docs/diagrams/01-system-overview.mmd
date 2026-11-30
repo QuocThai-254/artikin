@@ -14,11 +14,13 @@ flowchart TB
       authapi["/api/auth/** · Better Auth"]
       wsapi["/api/workspaces/** · Route Handlers"]
       svc["Workspace service<br/>ownership · limit of 5 · validation"]
+      aiapi["/api/assistant<br/>supervisor → guide / pose agent<br/>daily quotas"]
     end
   end
 
   db[("PostgreSQL<br/>production: Neon Free, aws-ap-southeast-1<br/>local: embedded PGlite")]
   oauth["GitHub / Google OAuth<br/>optional"]
+  ai["AI provider · optional<br/>OpenAI-compatible API<br/>Gemini · OpenRouter · Groq"]
 
   pages -->|"static pages and bundles"| cdn
   dash -->|"/workspaces"| proxy
@@ -26,9 +28,12 @@ flowchart TB
   pages -->|"sign in, up, out"| authapi
   dash -->|"create, rename, duplicate, delete"| wsapi
   editor -->|"autosave, thumbnails, import"| wsapi
+  editor -->|"assistant messages, photos"| aiapi
   proxy --> dyn
   dyn --> svc
   wsapi --> svc
   svc --> db
   authapi --> db
   authapi -.-> oauth
+  aiapi -->|"usage counters"| db
+  aiapi -.->|"chat completions"| ai

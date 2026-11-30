@@ -9,7 +9,7 @@
 |---|---|
 | Owner | **S6 "Artikin 06 · QA & release"** — owns this file and all of `tests/e2e/**` |
 | Last updated | 2026-11-26 — S6 (Phase A, v1) |
-| Scope | PROJECT §6 F1–F15 acceptance criteria, §10 lock table, §11 limits, §14 NFRs, §3.3 metrics, §5 journeys, ARCHITECTURE §12–§16, AGENTS.md "Compliance & safety" (task Q-09) |
+| Scope | PROJECT §6 F1–F16 acceptance criteria, §10 lock table, §11 limits, §14 NFRs, §3.3 metrics, §5 journeys, ARCHITECTURE §12–§16, AGENTS.md "Compliance & safety" (task Q-09) |
 
 ## Contents
 
@@ -106,6 +106,13 @@
 | F15-AC3 | A user can never read, rename or delete another user's preset (404) | P0 | MYP-04, MYP-05 |
 | F15-AC4 | No preset request when the editor opens; guests get the sign-in prompt | P1 | MYP-06, MYP-11 |
 | F15-R | Validation and clamping, rename/delete with confirmation, imported-model figures take only the pose, accessibility | P1 | MYP-01, MYP-02, MYP-09, MYP-12 |
+| F16-AC1 | Without an AI key there is no Assistant button or menu item; the API answers 503 `AI_NOT_CONFIGURED` | P0 | AST-16 |
+| F16-AC2 | "How do I lock the pose?" — also in Vietnamese — is answered from the guide's lock section | P0 | AST-02, AST-03, AST-11 |
+| F16-AC3 | A photo gives a pose that applies in one undo step and is undone from the toast; Add as new figure is one step | P0 | AST-05, AST-12, AST-13 |
+| F16-AC4 | Keys typed in the panel never reach the editor's shortcuts; Escape closes the panel | P0 | AST-14 |
+| F16-AC5 | Daily limits (429 `AI_QUOTA_REACHED` with the reset time), busy chain (503 `AI_BUSY`), restricted regions (403 `AI_REGION_UNAVAILABLE`) | P0 | AST-06, AST-08, AST-09 |
+| F16-AC6 | No message, photo or reply is stored or logged | P0 | AST-09 (unit: logs), ARCH §9.13 review |
+| F16-R | Guests' sign-in prompt, one-time disclosure, small screens, validation before any model call, accessibility | P1 | AST-01, AST-04, AST-07, AST-10, AST-11, AST-15 |
 | F16 · ARCH §9.12 | Photo keypoints → pose: the detection contract, a fit within the range of motion for every body and imported skeleton, the camera direction, applying in one undo step | P0 | POSEFIT-01…POSEFIT-10 |
 | §11 | Quota configurable (default 5) and returned by the API; names 1–60; ≤ 8 figures / ≤ 4 lights; scene ≤ 256 KB; thumbnail ≤ 300 KB; permanent delete; 30-day sessions | P0 | LIM-01…LIM-11, WS-03, DASH-06, AUTH-06, AUTH-14 |
 | §14 Performance, §3.3 | fps targets, landing initial JS ≤ 160 KB gzipped incl. framework (route-specific ≤ 20 KB), three.js only on editor routes, render on demand, interaction profile | P0 | PERF-01…PERF-09 |
@@ -676,6 +683,52 @@ project (`tests/e2e/compliance/user-guide.spec.ts`) and read the sources as text
 | DOC-01 | Owner request 2026-11-30, PROJECT §13.3 | S | P1 | — | Parse the guide's "Keyboard shortcut reference" and "Modifier keys while dragging" tables, the help dialog's `SHORTCUTS`, the keys `handleEditorKey` handles (mod + letter with its Shift variant, `case` keys, `VIEW_KEYS`) and the snap steps of the ring and turn gizmos | Every shortcut defined in code is in the table and every shortcut in the table exists in code; the modifier table has the help's "Shift + drag bulb" row, the joint-ring snap (5°) and fine factor (a quarter), the turn-ring snap (15°) and the Shift-drag of a figure | S6 (guide); S2 (shortcuts, gizmos) |
 | DOC-02 | Retrieval contract with S5's guide agent | S | P1 | — | Parse the guide's headings and sections | One `#` title, first; only `##` topics and `###` tasks; unique `###` titles; each `###` ≤ 300 words and opens with a bold UI label; HTML only as `<!-- keywords: … -->` comments; tables ≤ 4 columns | S6; S5 (Assistant section) |
 
+### 4.24 AI assistant — F16 (AST)
+
+S5 authors these cases in `tests/e2e/api/assistant-api.spec.ts` and `tests/e2e/editor/assistant.spec.ts`
+(flag `assistant`). **No case ever reaches a real AI provider:** they run against a server built and
+started with the local mock provider `tests/e2e/mock-llm/server.mjs` (an OpenAI-compatible scripted
+server, localhost only), and skip themselves when the server answers `503 AI_NOT_CONFIGURED` — except
+AST-01 (always) and AST-16 (only then). Environment of the mock build (set for both `npm run build`
+and `npm run start`, plus `NEXT_PUBLIC_E2E=1`):
+
+```powershell
+node tests/e2e/mock-llm/server.mjs --port 3015                 # in its own shell
+$env:AI_CUSTOM_BASE_URL = "http://localhost:3015/v1"; $env:AI_CUSTOM_API_KEY = "mock"
+$env:AI_SUPERVISOR_MODELS = "custom:mock-busy,custom:mock-router"   # mock-busy always answers 429
+$env:AI_GUIDE_MODELS = "custom:mock-guide"; $env:AI_VISION_MODELS = "custom:mock-vision"
+$env:AI_USER_DAILY_CHAT_LIMIT = "8"; $env:AI_USER_DAILY_POSE_LIMIT = "4"
+$env:AI_GLOBAL_DAILY_CHAT_LIMIT = "100000"; $env:AI_GLOBAL_DAILY_POSE_LIMIT = "100000"
+```
+
+The mock routes by the structured-output schema name (`artikin_route`, `artikin_pose`), answers a fixed
+front-facing T-pose (`tests/e2e/mock-llm/t-pose.json`) and quotes the first guide section it is sent, so
+the checks see the real retrieval on `docs/USER_GUIDE.md`. `E2E_ASSISTANT_SCREENSHOTS=1` saves the panel
+states to `docs/screenshots/assistant/`. Unit level (no network): `src/server/assistant/*.test.ts`
+(configuration and chains, the client's fallback and error mapping, JSON extraction, supervisor routing
+and heuristics, BM25 ranking on the real guide, image headers, region, quota under concurrency, pose
+conversion), `src/app/api/assistant/assistant-api.test.ts` (routes with a scripted `fetch`),
+`assistant-panel.test.tsx` and `pose-result.test.tsx` (jsdom; the latter with S2's `synthesizeDetection`).
+
+| ID | Source | Lvl | Pri | Preconditions | Steps | Expected | Owner / hooks |
+|---|---|---|---|---|---|---|---|
+| AST-01 | F16, ARCH §12 | E | P0 | Signed out | `GET` and `POST /api/assistant` | 401 `UNAUTHORIZED`; nothing reaches a provider | S5 |
+| AST-02 | F16-AC2 | E | P0 | Mock build, signed in | `GET` usage; `POST` "How do I lock the pose?" with a figure context | Usage starts at 0 with a future `resetsAt`; `route: "guide"`, `language: "en"`, the reply names a lock section in bold; usage `chat.used` 1, `pose.used` 0 | S5 |
+| AST-03 | F16-AC2 | E | P1 | Mock build, signed in | `POST` "Phím tắt để xoay camera là gì?" | `route: "guide"`, `language: "vi"`, a guide section quoted | S5 |
+| AST-04 | F16 | E | P1 | Mock build, signed in | `POST` "hello there"; `POST` "Copy the pose from my photo" (no photo) | `route: "other"` with the supervisor's reply; `route: "pose"` asking for a photo, no `pose`, `pose.used` 0 | S5 |
+| AST-05 | F16-AC3 | E | P0 | Mock build, signed in | `POST` a 600 × 600 PNG without text | `route: "pose"`, the description as the reply; a `DetectedPose` v1 (`source: "llm"`, the image size, `view`, `hands.left`, `grounded`) with 27 keypoints as image fractions (left shoulder x 0.578; the subject's left wrist right of the right one); usage chat 1, pose 1 | S5 |
+| AST-06 | F16-AC5, A14 | E | P0 | Mock build (E2E flag), signed in | `POST` with `x-artikin-test-country` DE, CH, GB; `GET` with NO; `POST` with VN | 403 `AI_REGION_UNAVAILABLE` ×4, nothing counted; VN answered | S5 |
+| AST-07 | F16, ARCH §9.13 | E | P1 | Mock build, signed in | Blank message; 2,001 characters; a photo with a wrong declared width; a GIF data URL; a 2.5 MB body | 400 `VALIDATION_ERROR` ×4, 413 `PAYLOAD_TOO_LARGE`; nothing counted | S5 |
+| AST-08 | F16-AC5, §11 | E | P0 | Mock build with `AI_USER_DAILY_CHAT_LIMIT` ≤ 10, signed in | Send the limit's number of messages, then one more | 429 `AI_QUOTA_REACHED` `details: { kind: "chat", scope: "user", resetsAt: <next 00:00 UTC> }`; usage equals the limit | S5 |
+| AST-09 | F16-AC5, F16-AC6 | U | P0 | Route test, scripted `fetch` | Every model 429 with `retry-after: 30`; the guide model times out; the vision model returns no JSON twice | 503 `AI_BUSY` `retryAfter: 30`; 504 `AI_TIMEOUT`; 502 `AI_PROVIDER_ERROR`; no message text, key or image in any log line | S5 |
+| AST-10 | F16-R | E | P0 | Mock build, signed out, guest editor | `toolbar-assistant` | `assistant-sign-in` with `/sign-in?callbackUrl=%2Feditor`, the sign-in link focused; Escape closes; no `/api/assistant` request from the page | S5 |
+| AST-11 | F16-AC2, F16-R, A11Y | E | P0 | Mock build, signed in, guest editor | Open; read the disclosure; accept; ask "How do I lock the pose?" with Enter; reload and open again | `assistant-consent` names the provider and the free-tier caveats; after accepting the composer is focused; the guide answer shows a bold lock label; `assistant-usage` shows what is left; axe clean on the disclosure and the conversation; after the reload no disclosure | S5 |
+| AST-12 | F16-AC3, A11Y | E | P0 | Mock build, signed in, guest editor | Attach a drawn T-pose picture (`assistant-file-input`), send; `assistant-apply`; toast **Undo** | `assistant-pose-result` with the skeleton overlay and "Apply to Figure 1"; axe clean; after Apply one undo step and the left upper arm lifted by > 30°; Undo restores the exact angles | S5 |
+| AST-13 | F16-AC3 | E | P1 | Mock build, signed in, guest editor | Read the photo; turn on `assistant-match-camera`; `assistant-add-figure`; `toolbar-undo` | Toast "Added Pose from photo…"; figures "Figure 1", "Pose from photo"; the camera moved; undo removes the new figure | S5 |
+| AST-14 | F16-AC4 | E | P0 | Mock build, signed in, figure selected | In `assistant-input` press Delete, Backspace, G, L; then Escape | The figure, the locks and the tool are unchanged and the input holds "gl"; Escape closes the panel, focuses `toolbar-assistant` and keeps the selection | S5 |
+| AST-15 | F16-R, PROJECT §13.1 | E | P1 | Mock build, signed out, 390 × 844 | `toolbar-more` → `toolbar-more-assistant` | The panel opens within the screen width with the sign-in link focused | S5 |
+| AST-16 | F16-AC1 | E | P0 | A build **without** AI keys, signed in | `POST /api/assistant`; open the editor; at 390 px open the More menu | 503 `AI_NOT_CONFIGURED`; no `toolbar-assistant`, no `toolbar-more-assistant` | S5 |
+
 ### 4.25 Pose from keypoints — ARCH §9.12 (POSEFIT)
 
 Unit tests (node, no network, no key): `src/lib/pose-estimation/keypoints.test.ts`, `fit.test.ts` and
@@ -986,6 +1039,7 @@ accessible names; these ids are for canvas-adjacent, repeated or ambiguous eleme
 | Presets panel | `presets-panel`, `presets-tab-pose`, `presets-tab-hands`, `presets-tab-body`, `pose-preset-<id>`, `hand-preset-<id>`, `hand-preset-target-left`, `hand-preset-target-right`, `hand-preset-target-both`, `body-preset-<presetId>`, `presets-body-model-hint` (shown, with every `body-preset-*` disabled, while the figure shows an imported model) | S5 |
 | My presets (F15) | `presets-tab-mine`, `my-presets`, `my-presets-list`, `my-preset-<id>` (row), `my-preset-apply-<id>`, `my-preset-menu-<id>`, `my-preset-rename`, `my-preset-delete` (menu items), `my-preset-rename-input`, `my-preset-rename-submit`, `my-preset-delete-confirm`, `my-presets-count`, `my-presets-empty`, `my-presets-error`, `my-presets-retry`, `my-presets-sign-in` (+ `my-presets-sign-in-link`, `my-presets-sign-up-link`); save dialog: `my-preset-save-open` (Mine tab), `figure-save-preset` (figure panel), `my-preset-save-dialog`, `my-preset-name-input`, `my-preset-include-pose`, `my-preset-save-submit`, `my-preset-save-error`, `my-preset-limit-message`; Add figure: `add-figure-my-presets`, `add-figure-my-preset-<id>` | S5 |
 | Status bar | `status-bar`, `status-selection`, `status-angles`, `status-hint`, `status-lock` (what is locked, e.g. "Pose & lights locked") | S2 |
+| AI assistant (F16) | Toolbar: `toolbar-assistant` (from `md`), `toolbar-more-assistant` (More menu); panel: `assistant-panel`, `assistant-close`, `assistant-new`, `assistant-usage`, `assistant-sign-in` (+ `assistant-sign-in-link`, `assistant-sign-up-link`), `assistant-consent` (+ `-accept`, `-decline`), `assistant-empty`, `assistant-message` (`data-role` `user`/`assistant`, `data-route`), `assistant-pending`, `assistant-error` (`data-code`), `assistant-retry`, `assistant-input`, `assistant-send`, `assistant-attach`, `assistant-file-input`, `assistant-attachment` (+ `-remove`), `assistant-image-error`; pose result: `assistant-pose-result`, `assistant-pose-overlay`, `assistant-pose-notes`, `assistant-apply`, `assistant-add-figure`, `assistant-match-camera`, `assistant-fit-confidence`, `assistant-pose-locked`. Rendered only when an AI provider is configured | S5 |
 | Persistence | `save-status` (`data-status` = `idle`, `dirty`, `saving`, `saved`, `offline`, `error` or `conflict`; cloud starts `saved`; `data-camera-pending="true"` while a view change waits to ride along with the next save — ADR-058), `save-now` (hidden below 1024 px), `save-banner` (`data-kind` = `offline`, `conflict` or an error kind such as `not-found`, `unauthorized`), `editor-workspace-name` (button), `editor-workspace-name-input` (hidden below 1024 px), `editor-workspace-name-error`, `editor-back-to-workspaces`, `conflict-dialog`, `conflict-reload`, `conflict-overwrite`, `replace-dialog`, `replace-option` (`data-workspace-id`), `replace-confirm`, `replace-cancel` | S4 |
 | Guest → cloud | `guest-save-to-cloud`; signed out it opens `save-to-cloud-dialog` with `save-to-cloud-sign-up` and `save-to-cloud-sign-in` (return URL `/editor?import=1`; the quota is pre-checked with `GET` before `POST`) | S4 |
 | Model import (v1.1, gate G6 — not part of G5) | `model-import-dialog`, `model-import-dropzone`, `model-import-file-input`, `model-import-rights`, `model-import-submit`, `model-import-progress` (`data-stage`), `model-import-error` (`data-code`), `add-figure-import-model`, `add-figure-local-models`; figure panel: `figure-model-section`, `figure-model-name`, `figure-model-import`, `figure-model-replace`, `figure-model-use-mannequin`, `figure-model-missing`, `figure-model-reimport`; models stored in this browser: `local-models-open`, `local-models-dialog`, `local-model-item` (`data-model-id`), `local-model-use`, `local-model-remove`, `local-model-remove-confirm`. Scene contract: additive optional `SceneMannequin.model` (a reference only — the file never leaves the browser) | S8 |
@@ -1076,4 +1130,5 @@ Each gate also requires `npm run verify` green and the owner's own U/C/I cases f
 | 2026-11-27 | S2 | **Sculpted faces (owner request, PROJECT A12, ADR-061; S2 task FACE-01):** F1-R now covers the face; new unit tests MAN-16…22 (`src/lib/mannequin/mesh/face.test.ts`: preset → face style, male/female differences, symmetry, nose tip most forward, recessed sockets, lips between nose and chin, rigid skinning, triangle budget, head-size scaling, toon normals and cavities); VIS-01 wording; new VIS-09 (`docs/screenshots/faces/`). No new `data-testid`s and no E2E changes (the face is geometry only) |
 | 2026-11-27 | S5 | F15 "My presets" (owner request): §4.22 MYP-01…MYP-12 (`tests/e2e/api/presets-api.spec.ts`, `tests/e2e/editor/my-presets.spec.ts`, flag `myPresets` in `fixtures/features.ts`), F15 rows in the §2 matrix, the "My presets (F15)" row of §6.2, scope F1–F15. Run against a production build on localhost (12/12 green with the related existing specs) |
 | 2026-11-30 | S6 | User guide (owner request; PROGRESS task GUIDE-01): `docs/USER_GUIDE.md`; new §4.23 DOC-01 (shortcut and drag-modifier tables match the code) and DOC-02 (retrieval format for S5's guide agent) in `tests/e2e/compliance/user-guide.spec.ts` (server-free); §2 row "Owner: user guide"; §5.1 layout |
+| 2026-11-30 | S5 | F16 AI assistant (owner request, PROJECT A14): §4.24 AST-01…AST-16 (`tests/e2e/api/assistant-api.spec.ts`, `tests/e2e/editor/assistant.spec.ts`, helper `helpers/assistant.ts`, flag `assistant`), the local mock provider `tests/e2e/mock-llm/` (no real provider is ever called), F16 rows in the §2 matrix, the "AI assistant (F16)" row of §6.2, scope F1–F16. Mock build on localhost:3005: 14/14 green (AST-16 skipped), 29/29 related editor and UI specs green; build without keys: AST-01 and AST-16 green, the rest skipped |
 | 2026-11-30 | S2 | Pose from keypoints (owner request, ARCH §9.12, ADR-063; PROGRESS task FIT-01): new §4.25 POSEFIT-01…POSEFIT-10 (unit: `src/lib/pose-estimation/keypoints.test.ts`, `fit.test.ts`; store: `editor-store.test.ts` — `viewFigureFrom` and applying a fitted preset) and the "F16 · ARCH §9.12" row of the §2 matrix. Synthetic round trips through `synthesizeDetection`, thresholds above the measured accuracy. No new `data-testid`s; no E2E changes (S5's AST-12/AST-13 cover the UI) |

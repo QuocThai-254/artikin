@@ -191,6 +191,7 @@ functions and use the database. Technical details: [docs/ARCHITECTURE.md §16](d
    | `BETTER_AUTH_URL` | The public address, e.g. `https://<project>.vercel.app` |
    | `MAX_WORKSPACES_PER_USER` | Optional (default `5`) |
    | `MAX_PRESETS_PER_USER` | Optional (default `50`) — personal figure presets ("My presets") per account |
+   | `GEMINI_API_KEY` (and the other `AI_*` variables) | Optional AI assistant — see [AI assistant (optional)](#ai-assistant-optional); mark keys *Sensitive* |
    | `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET`, `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | Optional OAuth sign-in; callback URLs `<BETTER_AUTH_URL>/api/auth/callback/github` and `…/google`. Accounts are never linked automatically: an address registered with a password keeps signing in with the password (ADR-041) |
 
    Never set `PGLITE_DATA_DIR`, `NEXT_DIST_DIR`, `DB_LOG_QUERIES` or `NEXT_PUBLIC_E2E` on Vercel — they
@@ -246,7 +247,7 @@ compute hours) and their URLs in `BETTER_AUTH_TRUSTED_ORIGINS`.
 
 | Vercel Hobby, per month | Limit | Used in Artikin by |
 |---|---|---|
-| Function invocations | 1,000,000 | each request to the dashboard, cloud editor, auth, workspace and preset API (autosaves included; presets are listed once per editor session when first needed and saved only on request); static pages use none |
+| Function invocations | 1,000,000 | each request to the dashboard, cloud editor, auth, workspace and preset API (autosaves included; presets are listed once per editor session when first needed and saved only on request) and each assistant message; static pages use none |
 | Active CPU | 4 CPU-hours | the same functions |
 | Fast data transfer | 100 GB | everything downloaded from Vercel (pages, scripts, the 3D editor) |
 | Edge (CDN) requests | 1,000,000 | every file request, static ones included |
@@ -275,3 +276,60 @@ project). Neon console → the project's **Usage** / billing page (compute hours
 transfer) and **Monitoring** (when the compute is active or suspended — it should be suspended most
 of the day). Check weekly at first: compute hours that keep growing while nobody uses the app mean
 something keeps the database awake.
+
+## AI assistant (optional)
+
+The editor's **Assistant** ([PROJECT F16](docs/PROJECT.md)) answers questions about using Artikin
+from the [user guide](docs/USER_GUIDE.md), in the user's language, and turns a photo of a person
+into a pose for a figure. It runs on a free AI provider that **you** sign up for with a personal
+account. Without an API key the assistant is switched off and invisible; everything else works the
+same. How it works: [docs/ARCHITECTURE.md §9.13](docs/ARCHITECTURE.md).
+
+**Set it up:**
+
+1. Create an API key with a provider. The default model chains start with **Google Gemini** (a key
+   from Google AI Studio); **OpenRouter** and **Groq** keys are optional fallbacks, and any other
+   OpenAI-compatible provider works through `AI_CUSTOM_BASE_URL` + `AI_CUSTOM_API_KEY`.
+2. **Locally:** add the key to `.env.local` (for example `GEMINI_API_KEY=` followed by your key),
+   then restart the dev server, or rebuild and restart a production server (`npm run build`, then
+   `npm start`). `/editor` is a static page, so a production build only shows the button when the
+   key was there at build time.
+3. **On Vercel:** project sidebar → **Environment Variables** → add the key for **Production**
+   (mark it *Sensitive*) → *Deployments → Redeploy*. Removing the key and redeploying turns the
+   assistant off again.
+4. Sign in, open a workspace or the guest editor and click **Assistant** in the toolbar (**More
+   actions → Assistant** on small screens).
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, `GROQ_API_KEY` | — | Provider keys; only providers with a key are used |
+| `AI_CUSTOM_BASE_URL` + `AI_CUSTOM_API_KEY` | — | Any OpenAI-compatible provider (`https://`; plain `http://` only on localhost) |
+| `AI_SUPERVISOR_MODELS`, `AI_GUIDE_MODELS`, `AI_VISION_MODELS` | see [ARCHITECTURE §16.1](docs/ARCHITECTURE.md) | Model chains as comma-separated `provider:model` lists, tried in order on rate limits, outages and timeouts. The assistant needs a supervisor and a guide model; photo → pose also needs a vision model |
+| `AI_USER_DAILY_CHAT_LIMIT`, `AI_USER_DAILY_POSE_LIMIT` | `40`, `10` | Messages and photo readings per user and UTC day |
+| `AI_GLOBAL_DAILY_CHAT_LIMIT`, `AI_GLOBAL_DAILY_POSE_LIMIT` | `400`, `40` | The same for the whole site, so the free provider quota is never exceeded |
+| `AI_REGION_RESTRICTION` | `on` | Refuses requests from the EEA, Switzerland and the UK (see the terms below); set `off` only with paid keys |
+
+**Free-tier limits** (November 2026, from the providers' documentation — check them again before you
+rely on them):
+
+| Provider | Free limits | Notes |
+|---|---|---|
+| Google Gemini | Flash-Lite models about 15 requests a minute and 500 a day each; Flash models about 5 a minute and 20 a day each | Per project **and** per model; daily limits reset at midnight Pacific time |
+| OpenRouter | 20 requests a minute; 50 a day (1,000 a day once the account has bought at least $10 of credits) | Free models with image input: `google/gemma-4-31b-it:free`, `google/gemma-4-26b-a4b-it:free` |
+| Groq | 30 requests a minute, 1,000 a day, 8,000 tokens a minute | Text only; fast |
+
+Each model has its own quota, so a chain of several models multiplies the free quota. When every model
+is rate-limited, users see "The assistant is busy right now" with a time to retry.
+
+**Terms that shape the product (free tiers):**
+- Gemini's free tier may only be used when the app is not offered to users in the EEA, Switzerland or
+  the UK, so `AI_REGION_RESTRICTION=on` refuses requests from there (by Vercel's country header).
+- Don't send personal, sensitive or confidential information: free-tier inputs and outputs may be read
+  by the provider's reviewers and used to improve its products. Before the first message the panel
+  shows a one-time notice saying so; photos are downscaled and re-encoded in the browser (no EXIF or
+  GPS data), and users are asked to crop or blur faces.
+- Artikin stores no messages and no photos — only daily counters in the `ai_usage` table. Old rows can
+  be deleted at any time, e.g. in the Neon SQL editor: `DELETE FROM ai_usage WHERE day < current_date - 30;`
+
+The automated tests never contact a provider: they use a local mock
+([TEST_PLAN §4.24](docs/TEST_PLAN.md)).

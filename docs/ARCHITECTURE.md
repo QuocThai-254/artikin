@@ -6,7 +6,7 @@
 
 | | |
 |---|---|
-| Last updated | 2026-11-30 — S2 (pose from keypoints: §3, §9.6, §9.12, §10, ADR-063); 2026-11-27 — Supervisor (architecture diagrams redrawn for the final implementation: §1, §3, §4, §5, §7, §9, §9.11, §11, §16.2; §16.2 live deployment) |
+| Last updated | 2026-11-30 — S2 (pose from keypoints: §3, §9.6, §9.12, §10, ADR-063); 2026-11-30 — S5 (AI assistant, PROJECT F16: §1, §3, §5, §9.13, §12, §13, §16.1, ADR-064…068); 2026-11-27 — Supervisor (architecture diagrams redrawn for the final implementation) |
 | Implementation status | **v1 complete** — gates G1–G5 accepted; **v1.1 "import your own model"** — gate G6 accepted. All sections describe the implemented system. **Live at <https://artikin.vercel.app>** since 2026-11-27 (§16.2) |
 | Diagrams as files | PNG, SVG and Mermaid source of every diagram below in [diagrams/](./diagrams/README.md) — regenerate with `scripts/render-diagrams.mjs` after changing a diagram here |
 
@@ -31,11 +31,13 @@ flowchart TB
       authapi["/api/auth/** · Better Auth"]
       wsapi["/api/workspaces/** · Route Handlers"]
       svc["Workspace service<br/>ownership · limit of 5 · validation"]
+      aiapi["/api/assistant<br/>supervisor → guide / pose agent<br/>daily quotas"]
     end
   end
 
   db[("PostgreSQL<br/>production: Neon Free, aws-ap-southeast-1<br/>local: embedded PGlite")]
   oauth["GitHub / Google OAuth<br/>optional"]
+  ai["AI provider · optional<br/>OpenAI-compatible API<br/>Gemini · OpenRouter · Groq"]
 
   pages -->|"static pages and bundles"| cdn
   dash -->|"/workspaces"| proxy
@@ -43,12 +45,15 @@ flowchart TB
   pages -->|"sign in, up, out"| authapi
   dash -->|"create, rename, duplicate, delete"| wsapi
   editor -->|"autosave, thumbnails, import"| wsapi
+  editor -->|"assistant messages, photos"| aiapi
   proxy --> dyn
   dyn --> svc
   wsapi --> svc
   svc --> db
   authapi --> db
   authapi -.-> oauth
+  aiapi -->|"usage counters"| db
+  aiapi -.->|"chat completions"| ai
 ```
 
 - **Anonymous traffic costs nothing on the server**: the landing, `/sign-in`, `/sign-up` and the
@@ -67,6 +72,10 @@ flowchart TB
   IndexedDB and are never uploaded (§9.11).
 - Authentication, sessions and optional OAuth are handled by **Better Auth**, backed by the same
   database (§7).
+- The optional **AI assistant** (PROJECT F16, §9.13) is the only part that calls an outside service:
+  `/api/assistant` sends a signed-in user's message (and photo) to an OpenAI-compatible AI provider
+  chosen by the owner's keys and keeps nothing but daily counters. Without a key it is switched off
+  and the UI never shows it.
 
 ## 2. Tech stack
 
@@ -116,7 +125,7 @@ flowchart TB
     rAuth["(auth) · sign-in, sign-up"]
     rDash["(app) · workspaces dashboard"]
     rEd["editor · editor/[workspaceId]"]
-    rApi["api/auth · api/workspaces · api/presets"]
+    rApi["api/auth · api/workspaces · api/presets · api/assistant"]
   end
   subgraph features["src/features · UI by domain"]
     direction TB
@@ -124,9 +133,10 @@ flowchart TB
     fEd["editor<br/>store · scene · components<br/>persistence · model-import"]
     fWs["workspaces<br/>dashboard · API contract · API client"]
     fPre["figure-presets<br/>API contract · API client"]
+    fAi["assistant<br/>API contract · client · consent · photo pipeline"]
   end
   comps["src/components<br/>site chrome · shadcn/ui"]
-  server["src/server<br/>workspace & preset services · HTTP helpers · errors"]
+  server["src/server<br/>workspace & preset services · AI assistant<br/>HTTP helpers · errors"]
   subgraph lib["src/lib · shared, mostly pure TypeScript"]
     direction TB
     lAuth["auth<br/>Better Auth server + client"]
@@ -143,6 +153,7 @@ flowchart TB
   features --> lib
   fEd --> fWs
   fEd --> fPre
+  fEd --> fAi
   server --> lib
   proxy --> lAuth
   lAuth --> lDb
@@ -158,10 +169,12 @@ flowchart TB
   `mesh/three-rig.ts`), so the server reuses them for validation and the range-of-motion clamp. All
   three.js / React Three Fiber code lives in `src/features/editor/scene/`.
 - Server code reuses client-safe modules on purpose: `src/server` imports the API contracts
-  (`features/workspaces/contract.ts`, `features/figure-presets/contract.ts`) and the preset document
-  schema (`lib/mannequin/presets/figure-preset.ts`), and `lib/auth` imports the destination sanitizer
+  (`features/workspaces/contract.ts`, `features/figure-presets/contract.ts`,
+  `features/assistant/contract.ts`) and the preset document schema
+  (`lib/mannequin/presets/figure-preset.ts`), and `lib/auth` imports the destination sanitizer
   (`features/auth/callback-url.ts`). The editor talks to the API only through the typed clients in
-  `features/workspaces/api-client.ts` and `features/figure-presets/api-client.ts`.
+  `features/workspaces/api-client.ts`, `features/figure-presets/api-client.ts` and
+  `features/assistant/api-client.ts`.
 - `lib/config.ts` (client-safe limits) is imported across layers; `lib/config.server.ts` only on the
   server.
 
@@ -169,12 +182,12 @@ flowchart TB
 artikin/
 ├─ AGENTS.md · README.md            # rules for AI agents · quick start, scripts, free-hosting guide
 ├─ docs/                            # PROJECT, ARCHITECTURE, PROGRESS, TEST_PLAN, QA_REPORT, BRAND
-│  ├─ screenshots/                  # visual evidence (engine, presets, landing, QA, model import)
+│  ├─ screenshots/                  # visual evidence (engine, presets, landing, QA, model import, assistant)
 │  └─ brand/generator/              # archived generator of the brand assets
 ├─ drizzle/                         # SQL migrations (drizzle-kit)
 ├─ public/brand/                    # logo, icons, illustrations
 ├─ scripts/                         # migrate.ts · dev-network-guard.cjs · normalize-lockfile.mjs
-├─ tests/e2e/                       # Playwright: api/ · ui/ · editor/ · compliance/ · fixtures/ · helpers/
+├─ tests/e2e/                       # Playwright: api/ · ui/ · editor/ · compliance/ · fixtures/ · helpers/ · mock-llm/
 └─ src/
    ├─ proxy.ts                      # cookie-presence redirects (Next 16 "proxy", formerly middleware)
    ├─ app/
@@ -188,19 +201,21 @@ artikin/
    │  ├─ api/auth/[...all]/         # Better Auth handler
    │  ├─ api/workspaces/            # GET list · POST create · [id]/ GET, PATCH, DELETE · duplicate/ · thumbnail/
    │  ├─ api/presets/               # personal figure presets: GET list · POST create · [id]/ PATCH, DELETE
+│  ├─ api/assistant/             # AI assistant: GET today's usage · POST a message (or photo)
    │  └─ dev/model-import/          # developer harness (answers 404 in production)
    ├─ components/                   # site-header · site-footer · user-menu · auth-switch · brand/ · ui/ (shadcn)
    ├─ features/
    │  ├─ auth/                      # sign-in/up forms, OAuth buttons, callback-url, sign-out
    │  ├─ workspaces/                # dashboard, cards, dialogs · contract.ts · api-client.ts
    │  ├─ figure-presets/            # "My presets" API: contract.ts · api-client.ts
+│  ├─ assistant/                 # AI assistant: contract.ts · api-client.ts · availability · consent · image-prep
    │  └─ editor/
    │     ├─ editor-loader.tsx       # next/dynamic, client only
    │     ├─ editor-app.tsx          # layout, shortcuts, persistence slots (+ test-hook.ts)
    │     ├─ store/                  # zustand + zundo store, lock guards
    │     ├─ scene/                  # R3F: canvas, mannequin, FK rings, IK handles, move gizmo, bulbs,
    │     │                          # camera rig, capture, shadow cache, adaptive resolution
-   │     ├─ components/             # toolbar, outliner, panels, presets/, dialogs, status bar
+   │     ├─ components/             # toolbar, outliner, panels, presets/, assistant/, dialogs, status bar
    │     ├─ hooks/ · lib/           # shortcuts, focus return · framing, render quality, prefs, labels
    │     ├─ persistence/            # autosave engine, cloud session, guest draft, guest → cloud
    │     └─ model-import/           # import dialogs, pipeline, assets, imported rig
@@ -214,7 +229,7 @@ artikin/
    │  ├─ pose-estimation/           # detected-keypoint contract, pose fitter, synthetic detections (§9.12)
    │  ├─ auth/                      # Better Auth server + client, session helpers, hint cookie plugin
    │  └─ db/                        # Drizzle schema (+ generated auth tables), client: postgres.js / PGlite
-   ├─ server/                       # workspaces.ts · figure-presets.ts (services) · http.ts · errors.ts
+   ├─ server/                       # workspaces.ts · figure-presets.ts (services) · assistant/ (AI assistant) · http.ts · errors.ts
    ├─ test/                         # Vitest setup
    └─ types/                        # ambient types
 ```
@@ -371,7 +386,8 @@ erDiagram
   }
 ```
 
-Standalone Better Auth tables (no relations):
+Standalone tables (no relations): Better Auth's `verification` and `rate_limit`, and the assistant's
+`ai_usage` (§9.13):
 
 ```mermaid
 erDiagram
@@ -388,6 +404,12 @@ erDiagram
     text key UK "rate-limit bucket"
     integer count
     bigint last_request "epoch ms"
+  }
+  ai_usage {
+    text scope PK "user:<id> or global"
+    date day PK "UTC day"
+    text kind PK "chat or pose"
+    integer count "conditional upsert"
   }
 ```
 
@@ -427,6 +449,20 @@ Index `figure_preset_user_updated_idx` `(user_id, updated_at DESC)` for the Mine
 first). No images are stored: previews are drawn from `data` in the browser. Migration:
 `drizzle/0001_figure_preset.sql`.
 
+`ai_usage` — daily AI assistant counters (PROJECT F16, owner request of 2026-11-30, ADR-067):
+
+| Column | Type | Constraints / notes |
+|---|---|---|
+| `scope` | `text` | NOT NULL; `user:<user id>` or `global` (the whole site) — no FK: rows are tiny and pruned by day |
+| `day` | `date` | NOT NULL, the UTC day |
+| `kind` | `text` | NOT NULL, `chat` (every request) or `pose` (every photo reading); check `ai_usage_kind_valid` |
+| `count` | `integer` | NOT NULL default 0 |
+
+Primary key `ai_usage_pk` `(scope, day, kind)`. Increments are conditional upserts
+(`… ON CONFLICT DO UPDATE SET count = count + 1 WHERE count < limit RETURNING count`) for the user and
+the global scope in one transaction (§9.13). Nothing else of a conversation is stored. Manual prune:
+`DELETE FROM ai_usage WHERE day < current_date - 30;`. Migration: `drizzle/0002_ai_usage.sql`.
+
 **As implemented (M1):** `src/lib/db/schema.ts` defines `workspace` and re-exports the Better Auth
 tables generated by the Better Auth CLI 1.7.26 into `src/lib/db/auth-schema.ts`: `user`, `session`,
 `account`, `verification` and `rate_limit` (snake_case columns; the generated auth timestamps are
@@ -435,7 +471,8 @@ tables generated by the Better Auth CLI 1.7.26 into `src/lib/db/auth-schema.ts`:
 (millisecond precision) so `updated_at` round-trips exactly through JavaScript `Date`/ISO strings
 — required for the optimistic-concurrency check (§6.4). Index `workspace_user_updated_idx`; check
 constraint `workspace_name_not_blank` (`char_length(btrim(name)) > 0`). Initial migration:
-`drizzle/0000_init.sql`; `figure_preset` came with `drizzle/0001_figure_preset.sql` (F15).
+`drizzle/0000_init.sql`; `figure_preset` came with `drizzle/0001_figure_preset.sql` (F15) and
+`ai_usage` with `drizzle/0002_ai_usage.sql` (F16).
 
 ## 6. Database operation
 
@@ -1515,6 +1552,179 @@ the prior; fingers come only from the ten hand shapes; toes and the head are app
 points). `synthesizeDetection(layout, pose, orientation, camera, options)` (`synthetic.ts`) produces
 `source: "test"` detections with noise and dropped points for tests and debugging.
 
+### 9.13 AI assistant — `src/server/assistant/`, `src/features/assistant/`, `src/features/editor/components/assistant/` *(implemented — S5; owner request 2026-11-30)*
+
+The editor's **Assistant** (PROJECT F16, A14) answers usage questions from the user guide and turns a
+photo into a pose. A **supervisor** model routes every message to the **guide agent**, the **pose
+agent** or its own short reply. Every model is reached through one OpenAI-compatible client, so any
+provider with a Chat Completions endpoint works. Off without a key (ADR-064…068).
+
+```mermaid
+sequenceDiagram
+  autonumber
+  actor U as User
+  participant P as Assistant panel (browser)
+  participant R as POST /api/assistant
+  participant Q as ai_usage (Postgres)
+  participant S as Supervisor model
+  participant G as Guide model
+  participant V as Vision model
+  participant F as Pose fitter (browser, S2)
+  U->>P: question, or a photo
+  P->>P: photo downscaled to 1280 px, JPEG 0.85 (EXIF dropped)
+  P->>R: message, photo, last turns, selected figure
+  R->>R: session, region, body cap, zod, image check
+  R->>Q: chat +1 for the user and the site (conditional upsert)
+  R->>S: route this message (structured output)
+  S-->>R: route, language, English search query, reply
+  alt guide
+    R->>R: BM25 over the USER_GUIDE.md tasks, excerpts within 2,500 tokens
+    R->>G: excerpts and the question
+    G-->>R: answer in the user's language
+  else pose, with a photo
+    R->>Q: pose +1
+    R->>V: photo and the keypoint prompt (0 to 1000 coordinates)
+    V-->>R: keypoints, view, hand shapes, description
+    R->>R: to DetectedPose, parseDetectedPose
+  else other, or pose without a photo
+    R->>R: the supervisor's reply
+  end
+  R-->>P: route, reply, language, pose, today's usage
+  P->>F: fitPoseFromKeypoints(pose, the figure's layout)
+  F-->>P: PosePreset, view direction, missing joints, warnings
+  U->>P: Apply, Add as new figure, match the camera
+  P->>P: applyPosePreset or addFigureFromPreset (one undo step), viewFigureFrom
+```
+
+| Module | Role |
+|---|---|
+| `server/assistant/config.ts` | Environment → providers that have a key, model chains, limits, region switch (zod; memoized). `getAssistantAvailability()` gives the pages `{ enabled, pose, providers }` — never a key |
+| `server/assistant/llm.ts` | `completeWithChain`: `fetch` POST `{baseUrl}/chat/completions` with `Authorization: Bearer`, the chain's fallback, JSON modes, per-attempt timeouts and a request deadline; logs `provider:model failed: kind status` only |
+| `server/assistant/json.ts` | `extractJson` (code fences, surrounding prose) + zod validation, `completeJson` with retries |
+| `server/assistant/supervisor.ts` | The routing call and its heuristic fallback |
+| `server/assistant/guide-index.ts`, `guide.ts` | Guide parsing, BM25 ranking, excerpt budget (pure); loading the bundled file and the guide call |
+| `server/assistant/pose-agent.ts` | Vision prompt from S2's `KEYPOINT_DESCRIPTIONS`, conversion to `DetectedPose` |
+| `server/assistant/quota.ts`, `image.ts`, `region.ts` | Daily counters, photo validation, region rule |
+| `server/assistant/service.ts`, `app/api/assistant/route.ts` | Orchestration and HTTP (`maxDuration = 60`) |
+| `features/assistant/` | Client-safe contract and limits, API client, availability context, consent storage, image pipeline |
+| `features/editor/components/assistant/` | Toolbar entries, panel, UI store (memory only), safe Markdown renderer, photo overlay, pose result and the fitter adapter `apply-detected-pose.ts` |
+
+**Providers and model chains.** Keys: `GEMINI_API_KEY` (base URL
+`https://generativelanguage.googleapis.com/v1beta/openai/`), `OPENROUTER_API_KEY`
+(`https://openrouter.ai/api/v1`, with `X-Title` and `HTTP-Referer` attribution headers), `GROQ_API_KEY`
+(`https://api.groq.com/openai/v1`), or `AI_CUSTOM_BASE_URL` + `AI_CUSTOM_API_KEY` (`https://`, or
+`http://` on localhost only — the E2E mock). Three roles each have a chain of `provider:model` entries
+(`AI_SUPERVISOR_MODELS`, `AI_GUIDE_MODELS`, `AI_VISION_MODELS`; only the first colon separates the
+provider, so `google/gemma-4-26b-a4b-it:free` works; entries without a key are dropped; duplicates
+removed). Defaults in §16.1. The assistant is **enabled** when the supervisor and guide chains are not
+empty, **photo reading** when the vision chain is not empty either. A 429 (reading `retry-after`), a
+5xx or 408, a network error, a timeout or an empty reply moves on to the next model, so the separate
+free quotas per model add up; other 4xx count as rejections. When the whole chain fails the error is
+`busy` if any model was rate-limited or down (`503 AI_BUSY` with the shortest `retry-after`, 5–3,600 s,
+default 60), else `timeout` (`504`) or `provider` (`502`). No attempt starts with less than 2 s left
+before the request deadline (55 s after the request began; the supervisor gets the first 15 s).
+Gemini requests carry `reasoning_effort: "low"`. Gemini 3+ and gpt-oss models get no `temperature`
+(their vendors advise the default: lower values can loop), the others the role's low temperature;
+`max_tokens` gets 1,024 extra tokens for thinking models (ADR-064).
+
+**Structured output.** JSON answers ask for `response_format: { type: "json_schema", json_schema:
+{ name, schema, strict: true } }` (`artikin_route`, `artikin_pose`; every field required, `""` or
+`"unknown"` for none); a 400 retries the same model with `json_object`, then without a format. Output
+is always extracted leniently and validated with zod (`null` = absent); invalid output is retried once
+for the pose agent and falls back to heuristics for the supervisor.
+
+**Supervisor.** One call per message with the text, whether a photo is attached and the last 4 turns
+(never the photo), returning `{ route: guide | pose | other, language (BCP-47), searchQuery (English
+keywords for the guide), reply }`. `other` answers with `reply` and no second call; `pose` without a
+photo asks for one (or says photo reading isn't set up); `guide` and `pose` with a photo go to their
+agent. On any failure: a photo means `pose`, anything else `guide`, and the language is `vi` when the
+text has Vietnamese letters, else `en`.
+
+**Guide agent** (ADR-065). `docs/USER_GUIDE.md` (S6's format: one `#`, `##` topics, self-contained `###`
+tasks, optional `<!-- keywords: … -->`) is parsed into sections (`###` tasks and `##` intros with
+text; headings inside code fences ignored) and indexed with BM25 (k1 1.2, b 0.75; title and keywords
+weigh 3×). The query is the supervisor's `searchQuery` plus the user's text; text is lower-cased and
+stripped of diacritics, and Vietnamese phrases expand to English terms (`phím tắt` → shortcut,
+`xoay` → rotate orbit, `khóa` → lock …). The best sections within about 2,500 tokens (≈ 4 characters
+per token) go to the guide model with the rules: answer only from them, in the user's language, keep
+the UI labels as written, say when the guide doesn't cover it, light Markdown only; `max_tokens` 600,
+temperature 0.2. With no match, the guide's table of contents goes instead, so the model can say
+what the guide does cover. The file is read once per server instance, with the read excluded from
+tracing (`/* turbopackIgnore: true */`) and the file bundled with the route by
+`outputFileTracingIncludes` in `next.config.ts`.
+
+**Pose pipeline** (ADR-066). The vision model reads the most prominent person and answers in its
+natural coordinates: integers 0–1000 from the top-left (x, then y), `z` in thousandths of the image
+width relative to the hip centre (negative = closer), confidence 0–1, the subject's anatomical sides,
+`view` (§9.12's labels), a hand shape per hand (`HAND_SHAPE_IDS` or `unknown`), `grounded` and a short
+description in the user's language; `found: false` (or `{ person: null }`) when there is nobody. `z`
+and `view` are always requested: without depth hints the fitter can mirror limbs in depth (S2
+measured 6.5 cm mean joint error instead of 2.9 cm). The
+server divides by 1000 (fractions are recognised too), keeps the most confident duplicate, builds a
+`DetectedPose` (`source: "llm"`) and runs S2's `parseDetectedPose`; fewer than 5 keypoints count as "no
+person". The browser fits it with S2's `fitPoseFromKeypoints(detected, resolveFigureModel(figure).layout)`
+(§9.12): **Apply** passes the fitted `PosePreset` to `applyPosePreset` (one undo step, pose-lock
+guard, keeps place and heading); **Add as new figure** fits against the default wooden body and adds
+the figure with `addFigureFromPreset` (one step, 8-figure limit; relaxed fingers unless the photo showed
+hands); **Match the photo's camera angle** calls `viewFigureFrom(mannequinId, viewDirection)`, which
+the view lock refuses. The overlay draws the detected skeleton (subject's left amber, right blue) and
+rings at the fitted joints (`PoseFitResult.projected`).
+
+**Quotas** (ADR-067). `consumeAssistantQuota` increments `ai_usage` for `user:<id>` and then `global`
+in one transaction with `INSERT … ON CONFLICT (scope, day, kind) DO UPDATE SET count = count + 1
+WHERE count < limit RETURNING count`: no row returned means the limit is reached (`429
+AI_QUOTA_REACHED` with `{ kind, scope, resetsAt }`, the next UTC midnight), and a refused global
+increment rolls the user's back. The row lock of the upsert serializes concurrent requests, so no
+limit is ever exceeded (unit test: 20 parallel requests, limit 5 → exactly 5). `chat` counts every
+request, `pose` every photo reading (its retries included). A limit of 0 switches a kind off.
+
+**Region, terms and privacy** (ADR-067). While `AI_REGION_RESTRICTION` is on (default) requests from
+the EEA (EU 27, Iceland, Liechtenstein, Norway), Switzerland and the UK get `403
+AI_REGION_UNAVAILABLE`; the country is `x-vercel-ip-country`, trusted only when `VERCEL=1` (local
+servers have no country and are allowed; E2E builds may simulate one with `x-artikin-test-country`).
+Before the first message the panel shows a one-time disclosure naming the providers (stored in
+`localStorage` `artikin:assistant-consent:v1` per provider set). Photos are decoded with their EXIF
+orientation, downscaled to ≤ 1,280 px and re-encoded as JPEG 0.85 in the browser; the server accepts
+JPEG, PNG or WebP data URLs whose magic bytes match, ≤ 1.5 MB decoded, longest side ≤ 2,048 px and a
+declared size equal to the header's. Nothing of a conversation is stored; logs carry error classes,
+never prompts, photos, replies or keys.
+
+**Request and errors.** `POST /api/assistant` (§12): signed-in only; JSON ≤ 2.25 MB before parsing (a
+1.5 MB photo is 2 MB in base64); `message` trimmed ≤ 2,000 characters (text or a photo required),
+`image?`, `history?` (≤ 6 turns, ≤ 2,000 characters each), `figure?` (`{ name, locked }`, for answers
+such as "your pose is locked"). Order: configuration → region → body → photo → chat quota →
+supervisor → agent (pose quota first). A photo while photo reading isn't configured answers `503
+AI_NOT_CONFIGURED`. An unreadable vision answer after the retry answers `502 AI_PROVIDER_ERROR`.
+
+**Availability.** `/editor` is static, so `getAssistantAvailability()` runs at build time (a new key
+takes a rebuild / redeploy); `/editor/[workspaceId]` computes it per request. Both pages wrap the editor
+in `AssistantAvailabilityProvider`; without a provider nothing of the assistant renders.
+
+**UI** (ADR-068). The toolbar button sits before the cloud slot from `md` up (`toolbar-assistant`), the
+More menu item below `md` (`toolbar-more-assistant`); both only when enabled. The panel is a non-modal
+`role="dialog"`: from `lg` it is docked over the Properties column inside the editor grid, so the
+viewport and its view controls stay visible; below `lg` it floats above the status bar. It holds the
+guest prompt, the disclosure, an empty state with sample questions, the conversation (`role="log"`,
+replies rendered from React elements: paragraphs, lists, bold, code — never HTML or links), retry for
+transient errors, today's usage, and the composer (Enter sends, Shift+Enter adds a line, attach /
+paste / drop a photo). Every key pressed inside stops propagating, so the editor's window shortcuts
+never see it; Escape closes the panel and returns focus to its opener. The conversation lives in a
+module store (`assistant-store.ts`, ≤ 40 messages) and is lost on reload. Test ids:
+`assistant-panel`, `assistant-close`, `assistant-new`, `assistant-usage`, `assistant-sign-in`
+(`-link`, `assistant-sign-up-link`), `assistant-consent` (`-accept`, `-decline`), `assistant-empty`,
+`assistant-message` (`data-role`, `data-route`), `assistant-pending`, `assistant-error` (`data-code`),
+`assistant-retry`, `assistant-input`, `assistant-send`, `assistant-attach`, `assistant-file-input`,
+`assistant-attachment` (`-remove`), `assistant-image-error`, `assistant-pose-result`,
+`assistant-pose-overlay`, `assistant-pose-notes`, `assistant-apply`, `assistant-add-figure`,
+`assistant-match-camera`, `assistant-fit-confidence`, `assistant-pose-locked`.
+
+**Tests.** Unit: configuration and chains, the client's fallback and error mapping, JSON extraction,
+supervisor routing and heuristics, retrieval ranking on the real guide, image validation (PNG, JPEG,
+WebP headers), region, quotas under concurrency, the route (scripted `fetch`), the panel, the pose
+result with S2's `synthesizeDetection`. E2E (TEST_PLAN §4.24) against `tests/e2e/mock-llm/server.mjs`,
+a local OpenAI-compatible mock on `localhost:3015` that answers by schema name (model `mock-busy`
+always 429, so every run also exercises the fallback). No test ever calls a real provider.
+
 ## 10. State management — `src/features/editor/store/` *(implemented — M2a, S2)*
 
 ```ts
@@ -1731,6 +1941,8 @@ workspaces that do not exist **or** belong to another user).
 | `POST /api/presets` | `{ name: string, data: FigurePresetData }` | `201 { preset: FigurePreset }` | 400, 401, **409 `PRESET_LIMIT_REACHED`**, 413 |
 | `PATCH /api/presets/:id` | `{ name: string }` (rename only) | `200 { preset: FigurePreset }` | 400, 401, 404, 413 |
 | `DELETE /api/presets/:id` | — | `204` | 401, 404 |
+| `GET /api/assistant` | — | `200 { usage: AssistantUsage }` (today's counters) | 401, **403 `AI_REGION_UNAVAILABLE`**, **503 `AI_NOT_CONFIGURED`** |
+| `POST /api/assistant` | `{ message: string, image?: { dataUrl, width, height }, history?: { role, text }[], figure?: { name, locked? } }` | `200 { route: "guide" \| "pose" \| "other", reply, language, pose?: DetectedPose, warnings?: string[], usage: AssistantUsage }` | 400, 401, 403 `AI_REGION_UNAVAILABLE`, 413, **429 `AI_QUOTA_REACHED`**, 502 `AI_PROVIDER_ERROR`, 503 `AI_NOT_CONFIGURED` / **`AI_BUSY`**, 504 `AI_TIMEOUT` |
 
 - `WorkspaceSummary = { id, name, thumbnail, createdAt, updatedAt }`;
   `Workspace = WorkspaceSummary & { scene: SceneDocument }`. `thumbnail` is the **URL** of the preview
@@ -1739,7 +1951,9 @@ workspaces that do not exist **or** belong to another user).
   `data:` URL.
 - Error body: `{ "error": { "code": "WORKSPACE_LIMIT_REACHED", "message": "…", "details"?: {…} } }`.
   Codes: `UNAUTHORIZED`, `NOT_FOUND`, `VALIDATION_ERROR`, `PAYLOAD_TOO_LARGE`,
-  `WORKSPACE_LIMIT_REACHED`, `PRESET_LIMIT_REACHED`, `CONFLICT`, `INTERNAL`.
+  `WORKSPACE_LIMIT_REACHED`, `PRESET_LIMIT_REACHED`, `CONFLICT`, `INTERNAL`, and the assistant's
+  `AI_NOT_CONFIGURED`, `AI_REGION_UNAVAILABLE`, `AI_QUOTA_REACHED`, `AI_BUSY`, `AI_PROVIDER_ERROR`,
+  `AI_TIMEOUT`.
 - Better Auth endpoints live under `/api/auth/*` (library-defined).
 
 **As implemented (M2b, S3)** — `src/app/api/workspaces/**` → `src/server/http.ts` →
@@ -1824,6 +2038,21 @@ workspaces that do not exist **or** belong to another user).
 - Quota: §6.3 (`409 PRESET_LIMIT_REACHED`, `details: { limit, count }`). No preset thumbnails,
   sharing, import or export on the server.
 
+**As implemented (F16, S5)** — AI assistant: `src/app/api/assistant/route.ts` →
+`src/server/assistant/service.ts` (§9.13); contract `src/features/assistant/contract.ts`
+(`AssistantUsage = { chat: { used, limit }, pose: { used, limit }, resetsAt }`, `ASSISTANT_LIMITS`),
+browser client `src/features/assistant/api-client.ts` (`AssistantApiError`):
+- `withSession()` (401), `Cache-Control: private, no-store`, the same error body; **`maxDuration = 60`**
+  (a vision call can take a while; the service starts no model call after 55 s). Both methods check
+  the configuration (`503 AI_NOT_CONFIGURED`) and the region (`403`) before anything else.
+- `POST` bodies are capped at **2.25 MB before parsing** (`ASSISTANT_LIMITS.requestBytes`; a 1.5 MB
+  photo is 2 MB in base64) → `413` `field: "body"`; a photo over 1.5 MB decoded → `413`
+  `field: "image"`. Validation errors (empty or too long message, too much history, a photo that isn't
+  a matching JPEG/PNG/WebP data URL, too large or with a wrong declared size) → `400` with
+  `details.issues`.
+- `429 AI_QUOTA_REACHED` → `details: { kind: "chat" | "pose", scope: "user" | "global", resetsAt }`;
+  `503 AI_BUSY` → `details: { retryAfter }` (seconds).
+
 ## 13. Security
 
 | Topic | Measure |
@@ -1834,9 +2063,10 @@ workspaces that do not exist **or** belong to another user).
 | Authorization | Every workspace query filters by `user_id`; non-owned and malformed ids → identical 404 (no existence leak); every handler is wrapped by `withSession` (401), every page calls `requireSession()`. OAuth account linking is off (ADR-041). |
 | Validation | zod at every boundary (API bodies, auth forms, Better Auth profile hooks); 640 KB body cap before parsing; scene ≤ 256 KB (normalized, ROM-clamped), thumbnail ≤ 300 KB and a real PNG/JPEG/WebP data URL, names ≤ 60; open-redirect-safe `callbackUrl` (re-checked after URL normalization). |
 | Rate limiting | Better Auth built-in for `/api/auth/*` with database storage, on in production (default rules: 100 / 10 s, sign-in/sign-up 3 / 10 s per IP). Client IP from Vercel's `x-vercel-forwarded-for` / `x-real-ip` on Vercel, a single-address `X-Forwarded-For` elsewhere (ADR-042). No workspace-API throttle in v1. |
-| Logs | No personal data or secrets: API 500s and Better Auth log method/path, a request id and error class names + SQLSTATE only (`describeErrorForLog`); the opt-in DB query log (`DB_LOG_QUERIES=1`) prints SQL text without parameters. |
+| Logs | No personal data or secrets: API 500s and Better Auth log method/path, a request id and error class names + SQLSTATE only (`describeErrorForLog`); the opt-in DB query log (`DB_LOG_QUERIES=1`) prints SQL text without parameters. The assistant logs `provider:model`, failure kind and HTTP status only — never messages, photos, replies or keys. |
+| AI assistant | Provider keys stay on the server (never in a response, page or bundle); signed-in users only, daily quotas per user and site (§9.13); photos must be real JPEG/PNG/WebP data (magic bytes, header size); model output is validated with zod and rendered as text (no HTML, no links); a custom provider URL must be `https://` (plain `http://` only on localhost); the free tiers' region rule is enforced from Vercel's country header. |
 | Headers | `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, `X-Frame-Options: DENY`, CSP `frame-ancestors 'none'`, `Permissions-Policy: camera=(), microphone=(), geolocation=()`; production builds add `Strict-Transport-Security: max-age=63072000; includeSubDomains` (ADR-049; not sent by `next dev`, ignored by browsers on plain HTTP); no `X-Powered-By`; API responses `Cache-Control: private, no-store`. Full CSP with nonces is P2. |
-| Secrets | `BETTER_AUTH_SECRET` (≥ 32 random bytes) and OAuth secrets only in env; `.env.local` is git-ignored; `.env.example` contains placeholders only. |
+| Secrets | `BETTER_AUTH_SECRET` (≥ 32 random bytes), OAuth secrets and AI provider keys only in env; `.env.local` is git-ignored; `.env.example` contains placeholders only. |
 | Dependencies | `npm audit` reviewed at the release gate. |
 
 ## 14. Performance budget
@@ -2011,6 +2241,14 @@ Implementation notes (M1):
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | No | — | Enables Google sign-in (same as GitHub) |
 | `MAX_WORKSPACES_PER_USER` | No | `5` | Workspace quota (the sign-up page shows the build-time value) |
 | `MAX_PRESETS_PER_USER` | No | `50` | Personal figure preset quota ("My presets", F15) |
+| `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, `GROQ_API_KEY` | No | — | AI assistant provider keys (F16, §9.13); only providers with a key are used. Without any key the assistant is off and invisible. `/editor` reads the availability at **build** time — redeploy after adding or removing a key |
+| `AI_CUSTOM_BASE_URL` / `AI_CUSTOM_API_KEY` | No | — | Any OpenAI-compatible provider (`custom:<model>` in the chains); `https://`, plain `http://` only on localhost (the E2E mock) |
+| `AI_SUPERVISOR_MODELS` | No | `gemini:gemini-3.5-flash-lite,gemini:gemini-3.1-flash-lite,openrouter:google/gemma-4-26b-a4b-it:free,groq:openai/gpt-oss-20b` | Model chain of the router, comma-separated `provider:model`, tried in order |
+| `AI_GUIDE_MODELS` | No | same as `AI_SUPERVISOR_MODELS` | Model chain of the guide agent |
+| `AI_VISION_MODELS` | No | `gemini:gemini-3.8-flash,gemini:gemini-3.6-flash,gemini:gemini-3.5-flash-lite,openrouter:google/gemma-4-31b-it:free` | Model chain of the pose agent (multimodal); empty after filtering = no photo reading |
+| `AI_USER_DAILY_CHAT_LIMIT` / `AI_USER_DAILY_POSE_LIMIT` | No | `40` / `10` | Assistant messages / photo readings per user and UTC day (`0` switches a kind off) |
+| `AI_GLOBAL_DAILY_CHAT_LIMIT` / `AI_GLOBAL_DAILY_POSE_LIMIT` | No | `400` / `40` | The same for the whole site (keeps usage inside the free provider quotas) |
+| `AI_REGION_RESTRICTION` | No | `on` | `on` refuses assistant requests from the EEA, Switzerland and the UK (free-tier terms; `x-vercel-ip-country`, trusted only when `VERCEL=1`); `off` only with paid keys |
 | `DB_LOG_QUERIES` | No | — | `1` logs every query's SQL text (never parameters) as `[db] …` — counting queries per request locally (§6.5) |
 | `NEXT_DIST_DIR` | No (agents) | `.next` | Per-agent build directory so several dev servers can run in one folder |
 | `NEXT_TELEMETRY_DISABLED` | No | `1` (set by the npm scripts and `next.config.ts`) | Keeps Next.js telemetry off |
@@ -2127,3 +2365,8 @@ flowchart TB
 | 061 | **Sculpted faces per body preset** (owner request 2026-11-27: "add a nose and eye sockets to the mannequin … also add lips; each existing model gets its own style of eye sockets, nose and mouth, for male and female models"): nine generic face styles as data (`mesh/face.ts`, `FACE_STYLE_BY_PRESET`), carved as a C1 relief on the egg head's front along +Z on a non-uniform mirror-symmetric 56 × 52 grid (`mesh/head.ts`, grid-derived normals); the figure-model key includes the face style; toon shading reads separate `toonNormal`s (egg + broad forms) plus a per-vertex `toonCavity` drawn in the shadow tone (lid creases, nostrils, lip line), and the outline skips face creases | Real geometry (not paint) is what makes a bulb cast form and cast shadows in the sockets and under the brow, nose and lips — the point of light study. A +Z heightfield cannot fold, keeps the head height (BODY-01 heads tall) and keeps rigid skinning (every face vertex on `head`); a feature-focused grid keeps the triangle increase at +14 % (one draw call per figure as before). Small relief breaks a two-tone terminator into specks and makes inverted-hull strokes flicker, so cel shading uses the smooth forms and the hull ignores creases that the cel shading smooths over; with only the smooth forms anime faces would nearly vanish in cel shading (supervisor review), so the few cavities an illustrator would draw (lash/lid line, nostrils, mouth line) are baked per vertex and always take the shadow tone. The preset → face mapping needs no scene-schema change; custom proportions keep their preset's face. Generic types only — no character likeness (ADR-011) | Accepted (S2; owner request via the supervisor) |
 | 062 | **"My presets" — personal figure presets per account** (owner request 2026-11-27: "when a user finishes shaping a figure, save that preset as their own to reuse in the future"; decisions by the supervisor): stored in a new `figure_preset` table (jsonb document `FigurePresetData` v1, ≤ 16 KB) owned by the user, up to 50 per user (`MAX_PRESETS_PER_USER`, same per-user row lock as workspaces, `409 PRESET_LIMIT_REACHED`); a preset = base body preset id + full proportions + material, optionally the pose and hands (PosePreset fields with `includesHands`); never imported models, names, placement, heading, visibility or locks; `GET/POST /api/presets`, `PATCH` (rename) / `DELETE /api/presets/:id` with the workspace routes' rules; validated on write, read and apply; fetched on first need and kept in memory, one request per save/rename/delete, never autosaved; guests get a sign-in prompt | In the account (not the browser), presets follow the user to every workspace and device, which is what "reuse in the future" asks for. Saving the base preset id keeps its face and defaults while the full proportions keep the shape even if preset values are tuned later (applied back as sparse overrides). A versioned, clamped, size-capped document keeps old presets loadable and the table small; the list costs one query per editor session only when needed (free tier: Vercel invocations, Neon egress), and previews are drawn from the data, so no images are stored. Sharing, import/export and server thumbnails are out of scope | Accepted (S5; owner request via the supervisor) |
 | 063 | **Pose from keypoints = a deterministic fitter over the semantic skeleton** (owner request 2026-11-30: "a second agent lets the user input a photo with a pose, infers the coordinates from it and builds the pose on the model"; contract and split by the supervisor — S2 fits, S5 detects): a detector-agnostic `DetectedPose` v1 (27 named keypoints as image fractions with optional relative depth and confidence, view label, hand shapes, airborne flag) with a lenient `parseDetectedPose`; `fitPoseFromKeypoints(detected, layout)` lifts the keypoints (Taylor's weak-perspective depth; signs from depth hints, view label, facing cues and range of motion), aims every bone, then refines with Levenberg–Marquardt on the reprojection error, the depth hints, a relaxed-pose prior and the view label's yaw (sparse analytic Jacobians from `dofMotion`, ROM-clamped steps, several starts); it returns a `PosePreset` without the camera yaw plus the camera direction in the figure's heading frame, and the store gains `viewFigureFrom` | No key, model download or dependency: the fit works on any detector's keypoints (an LLM today, an on-device detector later), on every body preset and imported skeleton, and stays inside the range of motion by construction. Reusing `PosePreset` keeps undo, locks, grounding and heading identical to the preset buttons; removing the yaw keeps the figure where it is and turns the camera instead ("match the photo's camera angle"). 2D positions are trusted and depth is only a hint, because detector depth is coarse; several starts (scale, torso, per-limb depth flips) avoid the mirrored-limb local minima that a single descent falls into | Accepted (S2; owner request via the supervisor) |
+| 064 | **AI assistant = a supervisor and two agents over any OpenAI-compatible provider** (owner request 2026-11-30, PROJECT F16/A14; decisions by the supervisor): one structured-output routing call per message (`guide` / `pose` / `other`, plus the language and an English search query), then the guide agent (small text model) or the pose agent (vision model); plain `fetch` to `{baseUrl}/chat/completions` with a Bearer key — Gemini's, OpenRouter's and Groq's OpenAI-compatible endpoints or any custom one — and per-role model chains (`AI_*_MODELS`, `provider:model`) tried in order on 429, 5xx, 408, network errors, timeouts and empty replies; JSON via `json_schema` (strict) → `json_object` → plain text on 400, always extracted leniently and validated with zod; a request deadline of 55 s (supervisor ≤ 15 s); Gemini gets `reasoning_effort: "low"`, Gemini 3+ and gpt-oss get no `temperature`, every request 1,024 extra `max_tokens`; heuristics when the router fails (photo → pose, else guide) | One small router keeps each answer to a single cheap call and lets each task use the right model (a tiny text model for the guide, a multimodal one for photos). The providers' free tiers limit requests per model, so a chain multiplies the free quota and survives outages; no SDK means no dependency and any compatible host works. Structured output is the norm but not universal, hence the fallbacks and lenient parsing. Thinking models spend `max_tokens` on reasoning and their vendors advise the default temperature (lower can loop), so the brief's low temperature applies only to the others — supervisor-approved deviation | Accepted (S5; owner request via the supervisor) |
+| 065 | **Guide answers by retrieval over `docs/USER_GUIDE.md`**: BM25 over S6's `###` task sections (`##` intros included, keyword comments weighted 3× like titles), queries = the supervisor's English keywords + the user's text, diacritics stripped and Vietnamese phrases mapped to English terms; the best sections within about 2,500 tokens are the model's only source (the table of contents when nothing matches); the file is bundled with `/api/assistant` through `outputFileTracingIncludes` and read with `/* turbopackIgnore: true */` | The guide is the single, maintained description of the UI (S6 keeps it in sync with the editor: DOC-01/DOC-02), so answers stay correct when the app changes and never invent controls; sending only the matching tasks keeps prompts inside free-tier token limits (Groq 8,000 TPM) and costs. Pure-TypeScript BM25 needs no embeddings service or index build; the Vietnamese term map covers the owner's language when the router's English keywords are missing. A runtime `fs` read with a computed path made Turbopack trace far too much, hence the explicit include | Accepted (S5) |
+| 066 | **Photo → pose = model keypoints on the server, fitting in the browser**: the vision model answers in its natural 0–1000 image coordinates (x then y, depth relative to the hips, the subject's anatomical sides, view, hand shapes, airborne) with a strict schema; the server converts to S2's `DetectedPose` (`source: "llm"`) and validates it with `parseDetectedPose`; the browser fits it to the target figure's skeleton with S2's `fitPoseFromKeypoints` and applies it through existing store actions — `applyPosePreset` (one undo step behind the pose lock), `addFigureFromPreset` for a new figure (one step, 8-figure limit) and `viewFigureFrom` for the camera (view lock) — so the editor store needed no assistant-specific action | Multimodal models localize best in their own normalized coordinates and cannot output joint angles reliably; the keypoint contract decouples the detector (an on-device detector can replace the model later) from S2's fitter, which knows every figure's proportions, imported models and range of motion. Fitting client-side keeps the server stateless and uses the figure the user actually picked; reusing the preset actions keeps undo, locks and grounding consistent with the rest of the editor | Accepted (S5 with S2; supervisor) |
+| 067 | **Assistant quotas, region and privacy**: sign-in required; `ai_usage (scope, day, kind, count)` counters per user and for the site per UTC day, incremented in one transaction by conditional upserts (`… WHERE count < limit RETURNING`), `chat` per request and `pose` per photo reading, `429 AI_QUOTA_REACHED` with the next UTC midnight; `AI_REGION_RESTRICTION=on` refuses the EEA, Switzerland and the UK from `x-vercel-ip-country` (trusted only on Vercel); a one-time disclosure per provider set before the first message; photos downscaled to 1,280 px and re-encoded as JPEG in the browser, validated by magic bytes and header size on the server; nothing of a conversation stored and nothing but error classes logged | Free provider quotas are per project: without a site-wide cap a few users could exhaust them for everyone, and without a per-user cap one user could. The conditional upsert holds the limits under concurrency without a lock table and costs one round trip per scope; the tiny rows need no foreign key and are pruned by day. The free tiers' terms forbid offering the service in those regions and let the provider review and train on inputs, so users are told before they send anything and photos lose their metadata; storing nothing keeps Artikin out of handling chat data at all | Accepted (S5; terms and limits verified by the supervisor) |
+| 068 | **Assistant UI: build-time flag, non-modal panel, keys kept inside**: `AssistantAvailabilityProvider` around both editor pages (static `/editor` computes availability at build time, `/editor/[id]` per request — a new key needs a redeploy); a toolbar button from `md`, a More-menu item below; the panel is a non-modal dialog docked over the Properties column from `lg` (floating below), so the figure and the view controls stay visible while chatting; every keydown inside stops propagating (the editor's window shortcuts never see Delete, letters or Escape), Escape closes and returns focus; replies rendered from React elements only (no HTML, no links); the conversation stays in memory | The guest editor must stay a CDN-served static page (free hosting, ADR-043), so the flag cannot be per request there. Users apply a pose and look at the result in the same moment, which a modal would block; docking over Properties uses space the user doesn't need while chatting. Typing in a text box must never edit the scene — the editor's shortcuts listen on `window`, so stopping propagation at the panel is the only general guard (the same fix as the presets dialogs). Model output is untrusted, so it can never become markup | Accepted (S5) |
