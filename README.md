@@ -16,6 +16,7 @@ account. It is a Next.js app built to be hosted on Vercel.
 
 | Document | Contents |
 |---|---|
+| [docs/USER_GUIDE.md](docs/USER_GUIDE.md) | User guide: every editor control, setting and keyboard shortcut, plus workspaces, account and troubleshooting |
 | [docs/PROJECT.md](docs/PROJECT.md) | Product spec: features, anatomy & range of motion, acceptance criteria |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Tech stack, structure, data model, API, 3D engine, decisions (ADR) |
 | [docs/diagrams/](docs/diagrams/README.md) | Architecture diagrams as images (PNG, SVG) with their Mermaid sources |

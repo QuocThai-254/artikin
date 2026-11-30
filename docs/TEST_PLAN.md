@@ -120,6 +120,7 @@
 | §3.3 | Time to first pose < 60 s; 0 joint-limit violations; 0 data loss after "Saved" | P0 | JRN-01 (M), MAN-*, SAVE-13 |
 | §5 J1–J7 | User journeys end to end | P0/P1 | JRN-01…JRN-07, VIS-08 |
 | ARCH §16 | Vercel readiness | P0 | DEP-01…DEP-07 |
+| Owner: user guide | `docs/USER_GUIDE.md` lists every shortcut the editor defines and keeps the retrieval format of the guide agent | P1 | DOC-01, DOC-02 |
 | AGENTS C1 | Strict separation from any workplace material; no organisation names or third-party branding in the product | P0 | CMP-02 |
 | AGENTS C2 | No accounts or external services; fake `@example.com` test data | P0 | CMP-06, CMP-07 |
 | AGENTS C3 | Localhost-only servers; no tunnels/LAN exposure; network limited to the npm registry | P0 | CMP-04, CMP-05 |
@@ -663,6 +664,17 @@ rollback, API client) and `my-presets.test.tsx` (Mine tab, dialogs, Add figure; 
 | MYP-11 | F15-AC4 | E | P0 | Signed out | Open the Mine tab and Add figure | `my-presets-sign-in` with `/sign-in?callbackUrl=%2Feditor` and `/sign-up?callbackUrl=%2Feditor`; Add figure invites to sign in; no `/api/presets` request; no axe violations | S5 |
 | MYP-12 | F15, A11Y | E | P1 | Preset seeded, figure selected | axe (WCAG 2.2 AA) on the Mine tab, row menu, rename dialog, delete confirmation, save dialog, Add figure | No violations; Escape closes the rename dialog, returns focus to the row's menu button and keeps the selection (keys stay inside the dialog) | S5 |
 
+### 4.23 User guide — `docs/USER_GUIDE.md` (DOC)
+
+The user guide (owner request of 2026-11-30) documents the whole app for end users and is the knowledge base of
+the in-app guide agent, which retrieves its `###` sections (S5). The checks run in the Node-only `compliance`
+project (`tests/e2e/compliance/user-guide.spec.ts`) and read the sources as text — no build, no server.
+
+| ID | Source | Lvl | Pri | Preconditions | Steps | Expected | Owner |
+|---|---|---|---|---|---|---|---|
+| DOC-01 | Owner request 2026-11-30, PROJECT §13.3 | S | P1 | — | Parse the guide's "Keyboard shortcut reference" and "Modifier keys while dragging" tables, the help dialog's `SHORTCUTS`, the keys `handleEditorKey` handles (mod + letter with its Shift variant, `case` keys, `VIEW_KEYS`) and the snap steps of the ring and turn gizmos | Every shortcut defined in code is in the table and every shortcut in the table exists in code; the modifier table has the help's "Shift + drag bulb" row, the joint-ring snap (5°) and fine factor (a quarter), the turn-ring snap (15°) and the Shift-drag of a figure | S6 (guide); S2 (shortcuts, gizmos) |
+| DOC-02 | Retrieval contract with S5's guide agent | S | P1 | — | Parse the guide's headings and sections | One `#` title, first; only `##` topics and `###` tasks; unique `###` titles; each `###` ≤ 300 words and opens with a bold UI label; HTML only as `<!-- keywords: … -->` comments; tables ≤ 4 columns | S6; S5 (Assistant section) |
+
 ---
 
 ## 5. E2E harness design
@@ -700,7 +712,7 @@ tests/e2e/
 │  └─ project-files.ts               # committable-file scanning for the compliance specs
 ├─ compliance/                       # Node only (CMP-*): licenses, lockfile, repository-hygiene,
 │                                    # localhost-telemetry, assets-ip, npm-registry; test-hook (SEC-04);
-│                                    # deploy-readiness (DEP-06, DEP-07)
+│                                    # deploy-readiness (DEP-06, DEP-07); user-guide (DOC-01, DOC-02)
 ├─ api/                              # auth-api, workspaces-crud, workspaces-limit, workspaces-isolation, platform,
 │                                    # hosting-cost (COST-01, COST-06)
 ├─ ui/                               # smoke (incl. LAND-04, PERF-03, PERF-04), auth, dashboard, landing,
@@ -1041,3 +1053,4 @@ Each gate also requires `npm run verify` green and the owner's own U/C/I cases f
 | 2026-11-26 | S6 | CMP-02 local paths now fail in documents too (supervisor, after neutralizing AGENTS.md / PROJECT.md): any drive-letter path outside test sources, user-profile paths and the local account name (read at run time, never stored) in every committable file. Compliance inventories skip entries that vanish mid-scan (other sessions' editors save via temp file + rename): under simulated churn the old walk failed 18/300 times with `ENOENT`, the hardened specs passed 12/12 twice |
 | 2026-11-27 | S2 | **Sculpted faces (owner request, PROJECT A12, ADR-061; S2 task FACE-01):** F1-R now covers the face; new unit tests MAN-16…22 (`src/lib/mannequin/mesh/face.test.ts`: preset → face style, male/female differences, symmetry, nose tip most forward, recessed sockets, lips between nose and chin, rigid skinning, triangle budget, head-size scaling, toon normals and cavities); VIS-01 wording; new VIS-09 (`docs/screenshots/faces/`). No new `data-testid`s and no E2E changes (the face is geometry only) |
 | 2026-11-27 | S5 | F15 "My presets" (owner request): §4.22 MYP-01…MYP-12 (`tests/e2e/api/presets-api.spec.ts`, `tests/e2e/editor/my-presets.spec.ts`, flag `myPresets` in `fixtures/features.ts`), F15 rows in the §2 matrix, the "My presets (F15)" row of §6.2, scope F1–F15. Run against a production build on localhost (12/12 green with the related existing specs) |
+| 2026-11-30 | S6 | User guide (owner request; PROGRESS task GUIDE-01): `docs/USER_GUIDE.md`; new §4.23 DOC-01 (shortcut and drag-modifier tables match the code) and DOC-02 (retrieval format for S5's guide agent) in `tests/e2e/compliance/user-guide.spec.ts` (server-free); §2 row "Owner: user guide"; §5.1 layout |
