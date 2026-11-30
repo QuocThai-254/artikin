@@ -12,6 +12,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:e2e": "playwright test",
+    "eval:assistant": "tsx --conditions=react-server tests/eval/assistant/run.ts",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "tsx scripts/migrate.ts",
     "auth:generate": "npx --yes auth@1.7.26 generate --config src/lib/auth/auth.ts --output src/lib/db/auth-schema.ts --yes",

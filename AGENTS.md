@@ -63,6 +63,7 @@ The owner requires strict compliance and safety rules for this personal project:
 | `npm run build` | Production build (set your `NEXT_DIST_DIR` first) |
 | `npm run verify` | lockfile:check + lint + typecheck + test + build |
 | `npm run test:e2e` | Playwright end-to-end tests |
+| `npm run eval:assistant` | Owner-run live eval of the AI assistant with the real AI key — agents never run it against a real provider; use the mock check in TEST_PLAN §4.26 |
 
 (The Foundation session confirms these scripts; check `package.json` if in doubt.)
 

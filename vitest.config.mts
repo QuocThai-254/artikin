@@ -27,7 +27,7 @@ export default defineConfig({
         test: {
           name: "node",
           environment: "node",
-          include: ["src/**/*.test.ts", "scripts/**/*.test.ts"],
+          include: ["src/**/*.test.ts", "scripts/**/*.test.ts", "tests/eval/**/*.test.ts"],
           // In-memory PGlite needs a few seconds to boot.
           testTimeout: 30_000,
           hookTimeout: 30_000,

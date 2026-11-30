@@ -63,6 +63,7 @@ first).
 | `npm test` / `npm run test:watch` | Vitest unit & component tests (`*.test.ts` → node, `*.test.tsx` → jsdom) |
 | `npm run test:e2e` | Playwright end-to-end tests (`tests/e2e`): builds and starts its own production server on `http://localhost:3100` (`.next-e2e`, `.data/pglite-e2e`); run `npx playwright install chromium` once. Options and projects: [docs/TEST_PLAN.md §5](docs/TEST_PLAN.md) |
 | `npm run verify` | lockfile:check + lint + typecheck + test + build |
+| `npm run eval:assistant` | Owner-run live evaluation of the AI assistant's routing and guardrail (72 cases in `tests/eval/assistant/`) against a local server that has the real AI key; never part of `verify` or CI. Steps: [docs/TEST_PLAN.md §4.26](docs/TEST_PLAN.md) |
 | `npm run lockfile:normalize` | Rewrite `package-lock.json` `resolved` URLs on any other registry host to `https://registry.npmjs.org/` (integrity unchanged; safe to re-run) |
 | `npm run lockfile:check` | Fail and list every `resolved` URL that is not on `https://registry.npmjs.org/` (first step of `verify`) |
 | `npm run db:generate` | Generate a SQL migration in `drizzle/` from `src/lib/db/schema.ts` |
