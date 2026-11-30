@@ -430,8 +430,31 @@ export function fixtureWorldMatrices(nodes: readonly RigNode[]): Mat4[] {
   return world;
 }
 
+/** File-level options of the generated GLB (not the model itself). */
+export interface FixtureFileOptions {
+  /**
+   * Extra bytes at the end of the binary buffer that no buffer view uses (pseudo-random, so the
+   * file stays distinctive): a valid, cheap large file for size-limit tests.
+   */
+  padBytes?: number;
+}
+
+/** Pseudo-random bytes (xorshift32), deterministic for a given length. */
+function paddingBytes(length: number): Uint8Array {
+  const out = new Uint8Array(length);
+  const words = new Uint32Array(out.buffer, 0, Math.floor(length / 4));
+  let x = 0x9e3779b9;
+  for (let i = 0; i < words.length; i++) {
+    x ^= x << 13;
+    x ^= x >>> 17;
+    x ^= x << 5;
+    words[i] = x >>> 0;
+  }
+  return out;
+}
+
 /** Serialises the fixture as a GLB (VRM 1.0, VRM 0.x or a Mixamo-style glTF). */
-export function writeHumanoidFixtureGlb(fixture: FixtureModel): Uint8Array {
+export function writeHumanoidFixtureGlb(fixture: FixtureModel, file: FixtureFileOptions = {}): Uint8Array {
   const { options, nodes, mesh, humanoid, joints } = fixture;
   const bin = new GltfBinaryBuilder();
   const vertexCount = mesh.vertexJoint.length;
@@ -472,7 +495,14 @@ export function writeHumanoidFixtureGlb(fixture: FixtureModel): Uint8Array {
   const weight = bin.addAccessor(skinWeights, "VEC4", { target: GL_ARRAY_BUFFER });
   const index = bin.addAccessor(mesh.indices, "SCALAR", { target: GL_ELEMENT_ARRAY_BUFFER });
   const inverseBind = bin.addAccessor(ibm, "MAT4");
-  const buffer = bin.build();
+  let buffer = bin.build();
+  const padBytes = Math.ceil(Math.max(0, file.padBytes ?? 0) / 4) * 4;
+  if (padBytes) {
+    const padded = new Uint8Array(buffer.byteLength + padBytes);
+    padded.set(buffer);
+    padded.set(paddingBytes(padBytes), buffer.byteLength);
+    buffer = padded;
+  }
 
   const children = nodes.map(() => [] as number[]);
   nodes.forEach((n, i) => {
@@ -578,9 +608,12 @@ export function writeHumanoidFixtureGlb(fixture: FixtureModel): Uint8Array {
 }
 
 /** Convenience: generate and serialise in one call; returns bytes and a suggested file name. */
-export function generateHumanoidFile(options: HumanoidFixtureOptions): { bytes: Uint8Array; fileName: string } {
+export function generateHumanoidFile(
+  options: HumanoidFixtureOptions,
+  file: FixtureFileOptions = {},
+): { bytes: Uint8Array; fileName: string } {
   const fixture = createHumanoidFixture(options);
   const ext = options.flavor === "mixamo" ? "glb" : "vrm";
-  const tag = [options.flavor, options.pose ?? "T"].join("-").toLowerCase();
-  return { bytes: writeHumanoidFixtureGlb(fixture), fileName: `artikin-test-humanoid-${tag}.${ext}` };
+  const tag = [options.flavor, options.pose ?? "T", ...(file.padBytes ? ["padded"] : [])].join("-").toLowerCase();
+  return { bytes: writeHumanoidFixtureGlb(fixture, file), fileName: `artikin-test-humanoid-${tag}.${ext}` };
 }

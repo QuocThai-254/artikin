@@ -32,8 +32,7 @@ const POSE: Pose = {
 
 async function load(options: HumanoidFixtureOptions) {
   const { bytes, fileName } = generateHumanoidFile(options);
-  const buffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
-  return loadModelAsset({ id: "f".repeat(64), name: fileName, bytes: buffer });
+  return loadModelAsset({ id: "f".repeat(64), name: fileName, data: new Blob([bytes as Uint8Array<ArrayBuffer>]) });
 }
 
 describe("loadModelAsset + createImportedRig (three.js, three-vrm)", () => {
@@ -95,7 +94,7 @@ describe("loadModelAsset + createImportedRig (three.js, three-vrm)", () => {
       if (from.every((b, k) => bytes[i + k] === b)) bytes.set(to, i);
     }
     await expect(
-      loadModelAsset({ id: "e".repeat(64), name: "x.glb", bytes: bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer }),
+      loadModelAsset({ id: "e".repeat(64), name: "x.glb", data: new Blob([bytes as Uint8Array<ArrayBuffer>]) }),
     ).rejects.toSatisfy((e: unknown) => e instanceof ModelImportError && e.code === "UNSUPPORTED_RIG");
   });
 });

@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 
-import { MAX_MODEL_BYTES, ModelImportError, inspectModelFile, sanitizeModelName } from "./format";
+import {
+  MAX_MODEL_BYTES,
+  ModelImportError,
+  checkModelFileSize,
+  inspectModelFile,
+  sanitizeModelName,
+} from "./format";
 import { canonicalBoneToken, mapHumanoidByNames, mixamoBoneFromName } from "./name-map";
 import { createMemoryModelLibrary, sha256Hex } from "./storage";
 import { generateHumanoidFile } from "./testing/humanoid-fixture";
@@ -38,9 +44,12 @@ describe("inspectModelFile", () => {
     expect(codeOf(() => inspectModelFile(bytes))).toBe(code);
   });
 
-  it("refuses files over 50 MB before parsing", () => {
-    const big = new Uint8Array(MAX_MODEL_BYTES + 1);
-    expect(codeOf(() => inspectModelFile(big))).toBe("TOO_LARGE");
+  it("refuses files by size alone: up to 200 MB accepted, one byte more refused", () => {
+    // Sizes only — nothing near the limit is allocated.
+    expect(codeOf(() => checkModelFileSize(MAX_MODEL_BYTES))).toBeNull();
+    expect(codeOf(() => checkModelFileSize(MAX_MODEL_BYTES + 1))).toBe("TOO_LARGE");
+    expect(codeOf(() => checkModelFileSize(0))).toBe("EMPTY_FILE");
+    expect(() => checkModelFileSize(MAX_MODEL_BYTES + 1)).toThrow("The file is 200.1 MB; the limit is 200 MB.");
   });
 
   it("allows embedded data URIs", () => {
@@ -91,12 +100,12 @@ describe("local model library", () => {
     const library = createMemoryModelLibrary();
     const a = { id: "a".repeat(64), name: "a.vrm", format: "vrm" as const, size: 3, importedAt: "2026-11-26T10:00:00.000Z" };
     const b = { id: "b".repeat(64), name: "b.glb", format: "glb" as const, size: 2, importedAt: "2026-11-26T11:00:00.000Z" };
-    await library.put(a, new Uint8Array([1, 2, 3]).buffer);
-    await library.put(b, new Uint8Array([4, 5]).buffer);
+    await library.put(a, new Blob([new Uint8Array([1, 2, 3])]));
+    await library.put(b, new Blob([new Uint8Array([4, 5])]));
     expect((await library.list()).map((m) => m.name)).toEqual(["b.glb", "a.vrm"]);
     expect(await library.has(a.id)).toBe(true);
     const read = await library.get(a.id);
-    expect(read && [...new Uint8Array(read.bytes)]).toEqual([1, 2, 3]);
+    expect(read && [...new Uint8Array(await read.data.arrayBuffer())]).toEqual([1, 2, 3]);
     await library.remove(a.id);
     expect(await library.get(a.id)).toBeNull();
     expect(await library.has(a.id)).toBe(false);

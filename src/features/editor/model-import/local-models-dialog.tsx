@@ -13,6 +13,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { formatModelSize } from "@/lib/model-import/format";
 import type { StoredModelMeta } from "@/lib/model-import/storage";
 import { useReturnFocus } from "../hooks/use-return-focus";
 import { useEditor, useEditorStore } from "../store/context";
@@ -21,12 +22,6 @@ import { getModelAsset } from "./assets";
 import { ensureModelLoaded, getModelLibrary, removeModelFromDevice } from "./pipeline";
 import { getModelStatus } from "./model-status";
 import { modelImportUi, useModelImportUi } from "./ui-state";
-
-function formatSize(bytes: number): string {
-  return bytes >= 1024 * 1024
-    ? `${(bytes / 1024 / 1024).toFixed(1)} MB`
-    : `${Math.max(1, Math.round(bytes / 1024))} KB`;
-}
 
 /** Models saved in this browser: use one for a figure (or a new figure), or remove it. */
 export function LocalModelsDialog() {
@@ -141,7 +136,7 @@ function LocalModelsList({ mannequinId }: { mannequinId: string | null }) {
                   {meta.name}
                 </p>
                 <p className="text-xs text-muted-foreground">
-                  {formatSize(meta.size)} · {new Date(meta.importedAt).toLocaleDateString()}
+                  {formatModelSize(meta.size)} · {new Date(meta.importedAt).toLocaleDateString()}
                 </p>
               </div>
               <Badge variant="secondary" className="uppercase">

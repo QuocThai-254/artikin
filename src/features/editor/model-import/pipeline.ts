@@ -4,10 +4,30 @@
  * Import pipeline & loading of referenced models (S8, client). The file is read, validated, hashed
  * (SHA-256 → the scene reference id), loaded and analysed in memory, and only then stored in this
  * browser's IndexedDB. No step sends the bytes anywhere.
+ *
+ * Memory (files up to 200 MB): the file is read once; the hash uses those bytes, then they are handed
+ * to the loader, which drops them as soon as the parser has its own copy. The file is stored as a
+ * slice of itself, so the browser copies it from disk rather than from memory.
  */
 
-import { ModelImportError, MAX_MODEL_BYTES, inspectModelFile, sanitizeModelName } from "@/lib/model-import/format";
-import { type ModelLibrary, createIndexedDbModelLibrary, createMemoryModelLibrary, sha256Hex } from "@/lib/model-import/storage";
+import {
+  ModelImportError,
+  checkModelFileSize,
+  inspectModelFile,
+  sanitizeModelName,
+  toModelImportError,
+} from "@/lib/model-import/format";
+import {
+  MODEL_MIME_TYPE,
+  type ModelLibrary,
+  availableStorageBytes,
+  createIndexedDbModelLibrary,
+  createMemoryModelLibrary,
+  ensureStorageRoom,
+  quotaExceededError,
+  requestPersistentStorage,
+  sha256Hex,
+} from "@/lib/model-import/storage";
 import type { MannequinModelRef } from "@/lib/scene";
 import { getModelAsset, registerModelAsset, unregisterModelAsset } from "./assets";
 import { getModelStatus, setModelStatus } from "./model-status";
@@ -39,9 +59,9 @@ export const IMPORT_STAGE_LABELS: Record<ImportStage, string> = {
 /** Lets the browser paint between heavy steps (progress stays visible, input stays responsive). */
 const yieldToBrowser = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
-async function loadAsset(id: string, name: string, bytes: ArrayBuffer): Promise<ImportedModelAsset> {
+async function loadAsset(id: string, name: string, data: Blob | ArrayBuffer): Promise<ImportedModelAsset> {
   const { loadModelAsset } = await import("./load-model");
-  return loadModelAsset({ id, name, bytes });
+  return loadModelAsset({ id, name, data });
 }
 
 export interface ImportResult {
@@ -51,27 +71,51 @@ export interface ImportResult {
 
 /** Imports a user's file: validate → hash → load & analyse → store locally → register. */
 export async function importModelFile(file: File, onStage?: (stage: ImportStage) => void): Promise<ImportResult> {
-  if (file.size > MAX_MODEL_BYTES) {
-    throw new ModelImportError("TOO_LARGE", `The file is ${(file.size / 1024 / 1024).toFixed(1)} MB; the limit is 50 MB.`);
+  checkModelFileSize(file.size);
+  try {
+    onStage?.("read");
+    let bytes: ArrayBuffer | null = await file.arrayBuffer();
+    onStage?.("check");
+    await yieldToBrowser();
+    inspectModelFile(new Uint8Array(bytes));
+    onStage?.("hash");
+    const id = await sha256Hex(bytes);
+    const name = sanitizeModelName(file.name);
+    const library = getModelLibrary();
+    // Refuse before the costly load when the browser has no room for a new file.
+    if (!(await library.has(id))) await ensureStorageRoom(file.size);
+    onStage?.("load");
+    await yieldToBrowser();
+    const existing = getModelAsset(id);
+    let asset: ImportedModelAsset;
+    if (existing) {
+      bytes = null;
+      asset = existing;
+    } else {
+      // Handed over: no reference stays here, so the parser's copy replaces the bytes in memory.
+      const loading = loadAsset(id, name, bytes);
+      bytes = null;
+      asset = await loading;
+    }
+    onStage?.("store");
+    await yieldToBrowser();
+    try {
+      const meta = { id, name, format: asset.format, size: file.size, importedAt: new Date().toISOString() };
+      await library.put(meta, file.slice(0, file.size, MODEL_MIME_TYPE));
+    } catch (error) {
+      if (!existing) asset.dispose();
+      if (error instanceof ModelImportError && error.code === "QUOTA_EXCEEDED") {
+        throw quotaExceededError(file.size, await availableStorageBytes());
+      }
+      throw error;
+    }
+    if (!existing) registerModelAsset(asset);
+    setModelStatus(id, { state: "ready" });
+    void requestPersistentStorage();
+    return { ref: { source: "local", id, name, format: asset.format }, asset };
+  } catch (error) {
+    throw toModelImportError(error, file.size);
   }
-  onStage?.("read");
-  const bytes = await file.arrayBuffer();
-  onStage?.("check");
-  await yieldToBrowser();
-  inspectModelFile(new Uint8Array(bytes));
-  onStage?.("hash");
-  const id = await sha256Hex(bytes);
-  const name = sanitizeModelName(file.name);
-  onStage?.("load");
-  await yieldToBrowser();
-  const existing = getModelAsset(id);
-  const asset = existing ?? (await loadAsset(id, name, bytes));
-  onStage?.("store");
-  await yieldToBrowser();
-  await getModelLibrary().put({ id, name, format: asset.format, size: bytes.byteLength, importedAt: new Date().toISOString() }, bytes);
-  if (!existing) registerModelAsset(asset);
-  setModelStatus(id, { state: "ready" });
-  return { ref: { source: "local", id, name, format: asset.format }, asset };
 }
 
 const pending = new Map<string, Promise<void>>();
@@ -90,17 +134,19 @@ export function ensureModelLoaded(id: string): Promise<void> {
   if (running) return running;
   setModelStatus(id, { state: "loading" });
   const task = (async () => {
+    let size = 0;
     try {
       const stored = await getModelLibrary().get(id);
       if (!stored) {
         setModelStatus(id, { state: "missing" });
         return;
       }
-      const asset = await loadAsset(id, stored.meta.name, stored.bytes);
+      size = stored.meta.size;
+      const asset = await loadAsset(id, stored.meta.name, stored.data);
       registerModelAsset(asset);
       setModelStatus(id, { state: "ready" });
     } catch (error) {
-      setModelStatus(id, { state: "error", message: error instanceof Error ? error.message : "The model could not be loaded." });
+      setModelStatus(id, { state: "error", message: toModelImportError(error, size).message });
     } finally {
       pending.delete(id);
     }

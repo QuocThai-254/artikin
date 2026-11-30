@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { writeFileSync } from "node:fs";
 
 import type { Page } from "@playwright/test";
 
@@ -472,5 +473,60 @@ test.describe("Import your own model", () => {
     await list.getByTestId("local-model-remove-confirm").click();
     await expect(list.getByTestId("local-model-item")).toHaveCount(0);
     await expect.poll(() => modelStatus(page, VRM.id)).toBe("missing");
+  });
+
+  test("MOD-08 a file over the old 50 MB limit imports with a large-file note and is stored whole @p1", async ({
+    page,
+    editor,
+  }, testInfo) => {
+    // The generated VRM plus unused pseudo-random bytes: just over 50 MB, nowhere near 200 MB.
+    const { bytes, fileName } = generateHumanoidFile(
+      { flavor: "vrm1" },
+      { padBytes: 51 * 1024 * 1024 },
+    );
+    const buffer = Buffer.from(bytes);
+    const model: ModelFile = {
+      file: { name: fileName, mimeType: "model/gltf-binary", buffer },
+      id: createHash("sha256").update(buffer).digest("hex"),
+      bytes: buffer,
+    };
+    expect(buffer.length).toBeGreaterThan(50 * 1024 * 1024);
+    // By path: Playwright only sends in-memory files up to 50 MB.
+    const filePath = testInfo.outputPath(fileName);
+    writeFileSync(filePath, buffer);
+    const bodies = recordBodies(page);
+
+    await editor.openGuest();
+    await openFigurePanel(editor);
+    await page.getByTestId("figure-model-import").click();
+    const dialog = page.getByTestId("model-import-dialog");
+    await dialog.getByTestId("model-import-file-input").setInputFiles(filePath);
+    await expect(dialog.getByTestId("model-import-large-note")).toContainText(
+      "Large file (51.2 MB)",
+    );
+    await dialog.getByTestId("model-import-rights").check();
+    await dialog.getByTestId("model-import-submit").click();
+    await expect(dialog).toBeHidden({ timeout: 60_000 });
+    await expect.poll(async () => (await figure(editor)).model?.id).toBe(model.id);
+    await expect.poll(() => modelStatus(page, model.id)).toBe("ready");
+
+    const stored = await page.evaluate(
+      (id) =>
+        new Promise<{ meta: number | null; file: number | null }>((resolve, reject) => {
+          const request = indexedDB.open("artikin-models");
+          request.onerror = () => reject(request.error);
+          request.onsuccess = () => {
+            const tx = request.result.transaction(["meta", "files"], "readonly");
+            const meta = tx.objectStore("meta").get(id);
+            const file = tx.objectStore("files").get(id);
+            tx.oncomplete = () =>
+              resolve({ meta: meta.result?.size ?? null, file: file.result?.data?.size ?? null });
+            tx.onerror = () => reject(tx.error);
+          };
+        }),
+      model.id,
+    );
+    expect(stored).toEqual({ meta: buffer.length, file: buffer.length });
+    expectNoModelBytes(bodies, model);
   });
 });

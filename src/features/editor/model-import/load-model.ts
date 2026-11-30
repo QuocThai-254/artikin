@@ -13,7 +13,7 @@ import { GLTFLoader, type GLTF } from "three/examples/jsm/loaders/GLTFLoader.js"
 import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.js";
 import { HUMAN_BONE_NAMES } from "@/lib/mannequin/bones";
 import { RigAnalysisError, analyzeRig } from "@/lib/model-import/analysis";
-import { ModelImportError, inspectModelFile } from "@/lib/model-import/format";
+import { ModelImportError, inspectModelFile, isOutOfMemoryError } from "@/lib/model-import/format";
 import { mapHumanoidByNames } from "@/lib/model-import/name-map";
 import type { ModelHumanBoneName } from "@/lib/model-import/rig-source";
 import type { ModelFormat } from "@/lib/scene";
@@ -62,12 +62,40 @@ function declaredLicenseUrl(json: Record<string, unknown>): string | null {
 export interface LoadModelInput {
   id: string;
   name: string;
-  bytes: ArrayBuffer;
+  /**
+   * The model file: a Blob to read here (a stored model), or its bytes already read. Bytes are handed
+   * over — the loader clears this field and drops them once the parser has its own copy, so the
+   * caller must keep no other reference.
+   */
+  data: Blob | ArrayBuffer | null;
 }
 
-/** Parses, maps and analyses a model; throws `ModelImportError`. */
+const isBlob = (data: Blob | ArrayBuffer): data is Blob => typeof (data as Blob).arrayBuffer === "function";
+
+interface ParsedModel {
+  template: THREE.Object3D;
+  humanoid: Partial<Record<ModelHumanBoneName, THREE.Object3D>>;
+  format: ModelFormat;
+}
+
+/** The loaded scene and its humanoid bones (VRM extension or bone names). */
+function sceneAndHumanoid(gltf: GLTF): ParsedModel {
+  const vrm = gltf.userData.vrm as VRM | undefined;
+  if (vrm) {
+    const humanoid = humanoidFromVrm(vrm);
+    // three-vrm adds a normalized helper rig to the scene; this editor drives the raw bones itself.
+    vrm.humanoid.normalizedHumanBonesRoot.removeFromParent();
+    return { template: vrm.scene, humanoid, format: "vrm" };
+  }
+  return { template: gltf.scene, humanoid: humanoidFromNames(gltf, gltf.scene), format: "glb" };
+}
+
+/** Parses, maps and analyses a model; throws `ModelImportError` (or an allocation error, see `toModelImportError`). */
 export async function loadModelAsset(input: LoadModelInput): Promise<ImportedModelAsset> {
-  const info = inspectModelFile(new Uint8Array(input.bytes));
+  if (!input.data) throw new ModelImportError("LOAD_FAILED", "The model could not be read.");
+  let bytes: ArrayBuffer | null = isBlob(input.data) ? await input.data.arrayBuffer() : input.data;
+  input.data = null;
+  const info = inspectModelFile(new Uint8Array(bytes));
   const loader = new GLTFLoader(offlineManager());
   loader.setMeshoptDecoder(MeshoptDecoder);
   if (info.vrm) {
@@ -83,23 +111,19 @@ export async function loadModelAsset(input: LoadModelInput): Promise<ImportedMod
         }),
     );
   }
-  let gltf: GLTF;
+  let parsed: ParsedModel;
   try {
-    gltf = await loader.parseAsync(input.bytes, "");
+    // The loader copies the GLB's binary chunk synchronously when parsing starts; dropping the file's
+    // bytes before awaiting keeps one copy of the model in memory instead of two.
+    const parsing = loader.parseAsync(bytes, "");
+    bytes = null;
+    // Only the scene and its bones are kept: the parser (binary chunk, image data) can be freed now.
+    parsed = sceneAndHumanoid(await parsing);
   } catch (error) {
+    if (isOutOfMemoryError(error)) throw error;
     throw new ModelImportError("LOAD_FAILED", `The model could not be read${error instanceof Error && error.message ? `: ${error.message}` : "."}`);
   }
-  const vrm = gltf.userData.vrm as VRM | undefined;
-  const template = vrm?.scene ?? gltf.scene;
-  let humanoid: Partial<Record<ModelHumanBoneName, THREE.Object3D>>;
-  if (vrm) {
-    humanoid = humanoidFromVrm(vrm);
-    // three-vrm adds a normalized helper rig to the scene; this editor drives the raw bones itself.
-    vrm.humanoid.normalizedHumanBonesRoot.removeFromParent();
-  } else {
-    humanoid = humanoidFromNames(gltf, template);
-  }
-  const format: ModelFormat = vrm ? "vrm" : "glb";
+  const { template, humanoid, format } = parsed;
   try {
     const source = extractRigSource(template, humanoid);
     const analysis = analyzeRig(source, { key: `import:${input.id}` });

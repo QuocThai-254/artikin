@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { getImportedFigureModel, resolveFigureModel } from "@/lib/model-import/figure-model";
+import { MAX_MODEL_BYTES, formatModelSize } from "@/lib/model-import/format";
 import { createMemoryModelLibrary } from "@/lib/model-import/storage";
 import { generateHumanoidFile } from "@/lib/model-import/testing/humanoid-fixture";
 import { createEditorStore } from "../store/editor-store";
@@ -120,4 +121,70 @@ describe("import pipeline (node: real loader, in-memory library)", () => {
     expect(getModelAsset(ref.id)).toBeUndefined();
     expect(await library.has(ref.id)).toBe(false);
   });
+
+  it("accepts a file at the 200 MB limit and refuses one just over it, by size alone", async () => {
+    setModelLibrary(createMemoryModelLibrary());
+    // Only the reported sizes are stubbed: nothing near 200 MB is allocated.
+    const atLimit = withSize(fileOf({ flavor: "vrm1", height: 1.7 }), MAX_MODEL_BYTES);
+    await expect(importModelFile(atLimit)).resolves.toMatchObject({ ref: { format: "vrm" } });
+
+    const over = withSize(fileOf({ flavor: "vrm1", height: 1.7 }), MAX_MODEL_BYTES + 1);
+    const read = vi.spyOn(over, "arrayBuffer");
+    await expect(importModelFile(over)).rejects.toMatchObject({
+      code: "TOO_LARGE",
+      message: "The file is 200.1 MB; the limit is 200 MB.",
+    });
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it("refuses a model the browser has no room for before loading it, naming both sizes", async () => {
+    const library = createMemoryModelLibrary();
+    setModelLibrary(library);
+    const file = fileOf({ flavor: "mixamo", height: 1.8 });
+    const stages: string[] = [];
+    vi.stubGlobal("navigator", { storage: { estimate: async () => ({ quota: 1_000_000, usage: 950_000 }) } });
+    try {
+      await expect(importModelFile(file, (s) => stages.push(s))).rejects.toMatchObject({
+        code: "QUOTA_EXCEEDED",
+        message: `Not enough browser storage: this model needs ${formatModelSize(file.size)}, and only 49 KB is free for Artikin in this browser. Remove models you no longer use (Saved models) or free up disk space, then try again.`,
+      });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    expect(stages).not.toContain("load");
+    expect(await library.list()).toEqual([]);
+  });
+
+  it("asks the browser to keep stored models, and still imports when it says no", async () => {
+    setModelLibrary(createMemoryModelLibrary());
+    const persist = vi.fn(async () => {
+      throw new Error("denied");
+    });
+    vi.stubGlobal("navigator", {
+      storage: { estimate: async () => ({ quota: 10 ** 10, usage: 0 }), persisted: async () => false, persist },
+    });
+    try {
+      const { ref } = await importModelFile(fileOf({ flavor: "vrm0", height: 1.5 }));
+      expect(getModelStatus(ref.id)?.state).toBe("ready");
+      await vi.waitFor(() => expect(persist).toHaveBeenCalledTimes(1));
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("explains running out of memory instead of failing with a raw error", async () => {
+    setModelLibrary(createMemoryModelLibrary());
+    const file = fileOf({ flavor: "vrm1" });
+    vi.spyOn(file, "arrayBuffer").mockRejectedValue(new RangeError("Array buffer allocation failed"));
+    await expect(importModelFile(file)).rejects.toMatchObject({
+      code: "OUT_OF_MEMORY",
+      message: expect.stringContaining("This device ran out of memory while loading the model"),
+    });
+  });
 });
+
+/** The same file reporting another size (`File.size` is what the limit checks before reading). */
+function withSize(file: File, size: number): File {
+  Object.defineProperty(file, "size", { value: size });
+  return file;
+}

@@ -6,8 +6,25 @@
 
 import { MODEL_NAME_MAX_LENGTH, type ModelFormat } from "@/lib/scene";
 
-/** Largest accepted file (50 MB). */
-export const MAX_MODEL_BYTES = 50 * 1024 * 1024;
+const MIB = 1024 * 1024;
+
+/**
+ * Largest accepted file: 200 MB (owner request 2026-11-30; 50 MB before). The limit is the
+ * browser's only: files are never uploaded, so it guards memory and storage on the user's device.
+ */
+export const MAX_MODEL_BYTES = 200 * MIB;
+
+/** Above this size the import dialog warns that importing is slow and memory-hungry (the old limit). */
+export const LARGE_MODEL_BYTES = 50 * MIB;
+
+/** The limit as people read it: "200 MB". */
+export const MAX_MODEL_SIZE_LABEL = `${MAX_MODEL_BYTES / MIB} MB`;
+
+/** "163 KB", "48.3 MB" (binary units, like the limit; MB rounded up, so over the limit never reads as equal). */
+export function formatModelSize(bytes: number): string {
+  if (bytes < MIB) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  return `${(Math.ceil((bytes / MIB) * 10) / 10).toFixed(1)} MB`;
+}
 
 const GLB_MAGIC = 0x46546c67; // "glTF"
 const CHUNK_JSON = 0x4e4f534a; // "JSON"
@@ -22,6 +39,7 @@ export type ModelImportErrorCode =
   | "EXTERNAL_RESOURCES"
   | "UNSUPPORTED_RIG"
   | "LOAD_FAILED"
+  | "OUT_OF_MEMORY"
   | "STORAGE_UNAVAILABLE"
   | "QUOTA_EXCEEDED";
 
@@ -33,6 +51,40 @@ export class ModelImportError extends Error {
     this.name = "ModelImportError";
     this.code = code;
   }
+}
+
+/** Refuses a file by its size alone, before it is read (empty, or over `MAX_MODEL_BYTES`). */
+export function checkModelFileSize(size: number): void {
+  if (size <= 0) throw new ModelImportError("EMPTY_FILE", "The file is empty.");
+  if (size > MAX_MODEL_BYTES) {
+    throw new ModelImportError("TOO_LARGE", `The file is ${formatModelSize(size)}; the limit is ${MAX_MODEL_SIZE_LABEL}.`);
+  }
+}
+
+/** Allocation failures: V8 throws a `RangeError` ("Array buffer allocation failed"), others say "out of memory". */
+export function isOutOfMemoryError(error: unknown): boolean {
+  if (error instanceof RangeError) return true;
+  return error instanceof Error && /out of memory|allocation failed|allocation size/i.test(error.message);
+}
+
+/**
+ * The error to show for a failed import or load: import errors as they are, the device running out
+ * of memory, a file that can no longer be read, else the loader's own message.
+ */
+export function toModelImportError(error: unknown, size: number): ModelImportError {
+  if (error instanceof ModelImportError) return error;
+  if (isOutOfMemoryError(error)) {
+    return new ModelImportError(
+      "OUT_OF_MEMORY",
+      `This device ran out of memory while loading the model (${formatModelSize(size)}). Close other tabs and try again, or use a smaller file — large textures need the most memory.`,
+    );
+  }
+  const name = error instanceof DOMException || error instanceof Error ? error.name : "";
+  if (name === "NotReadableError" || name === "NotFoundError") {
+    return new ModelImportError("LOAD_FAILED", "The file could not be read — it may have been moved or changed. Choose it again.");
+  }
+  const detail = error instanceof Error && error.message ? `: ${error.message}` : ".";
+  return new ModelImportError("LOAD_FAILED", `The model could not be loaded${detail}`);
 }
 
 /** Compression extensions that would need external decoders (never downloaded): refused. */
@@ -61,10 +113,7 @@ function startsWithText(bytes: Uint8Array, text: string): boolean {
 
 /** Validates a model file and reads its glTF JSON; throws `ModelImportError`. */
 export function inspectModelFile(bytes: Uint8Array): ModelFileInfo {
-  if (bytes.byteLength === 0) throw new ModelImportError("EMPTY_FILE", "The file is empty.");
-  if (bytes.byteLength > MAX_MODEL_BYTES) {
-    throw new ModelImportError("TOO_LARGE", `The file is ${(bytes.byteLength / 1024 / 1024).toFixed(1)} MB; the limit is 50 MB.`);
-  }
+  checkModelFileSize(bytes.byteLength);
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   if (bytes.byteLength < 20 || view.getUint32(0, true) !== GLB_MAGIC) {
     let first = 0;

@@ -13,7 +13,13 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { MAX_MODEL_BYTES, ModelImportError } from "@/lib/model-import/format";
+import {
+  LARGE_MODEL_BYTES,
+  MAX_MODEL_SIZE_LABEL,
+  ModelImportError,
+  checkModelFileSize,
+  formatModelSize,
+} from "@/lib/model-import/format";
 import { useReturnFocus } from "../hooks/use-return-focus";
 import { useEditorStore } from "../store/context";
 import { addFigureWithModel, applyModelToFigure } from "./apply-model";
@@ -21,12 +27,6 @@ import { IMPORT_STAGE_LABELS, type ImportStage, importModelFile } from "./pipeli
 import { type ImportTarget, modelImportUi, useModelImportUi } from "./ui-state";
 
 const STAGES: ImportStage[] = ["read", "check", "hash", "load", "store"];
-
-function formatSize(bytes: number): string {
-  return bytes >= 1024 * 1024
-    ? `${(bytes / 1024 / 1024).toFixed(1)} MB`
-    : `${Math.max(1, Math.round(bytes / 1024))} KB`;
-}
 
 /** "Import your own model": file drop / picker, rights confirmation, progress and errors. */
 export function ModelImportDialog() {
@@ -70,12 +70,11 @@ function ImportForm({
   const choose = (picked: File | null | undefined) => {
     if (!picked || busy) return;
     setError(null);
-    if (picked.size > MAX_MODEL_BYTES) {
+    try {
+      checkModelFileSize(picked.size);
+    } catch (err) {
       setFile(null);
-      setError({
-        code: "TOO_LARGE",
-        message: `The file is ${formatSize(picked.size)}; the limit is 50 MB.`,
-      });
+      if (err instanceof ModelImportError) setError({ code: err.code, message: err.message });
       return;
     }
     setFile(picked);
@@ -127,8 +126,8 @@ function ImportForm({
       <DialogHeader>
         <DialogTitle>Import your own model</DialogTitle>
         <DialogDescription>
-          A VRM (1.0 or 0.x) or a GLB with a humanoid skeleton, up to 50 MB. It follows the
-          figure&apos;s pose, presets and lights, and is stored only in this browser.
+          A VRM (1.0 or 0.x) or a GLB with a humanoid skeleton, up to {MAX_MODEL_SIZE_LABEL}. It
+          follows the figure&apos;s pose, presets and lights, and is stored only in this browser.
         </DialogDescription>
       </DialogHeader>
 
@@ -147,7 +146,7 @@ function ImportForm({
         {file ? (
           <p className="text-sm">
             <span className="font-medium break-all">{file.name}</span>{" "}
-            <span className="text-muted-foreground">· {formatSize(file.size)}</span>
+            <span className="text-muted-foreground">· {formatModelSize(file.size)}</span>
           </p>
         ) : (
           <p className="text-sm text-muted-foreground">Drop a .vrm or .glb file here</p>
@@ -175,6 +174,18 @@ function ImportForm({
           }}
         />
       </div>
+
+      {file && file.size > LARGE_MODEL_BYTES && (
+        <p
+          data-testid="model-import-large-note"
+          role="status"
+          className="rounded-md border border-amber-400/30 bg-amber-400/10 px-3 py-2 text-sm text-amber-200"
+        >
+          Large file ({formatModelSize(file.size)}). Importing can take a while and can need up to
+          ten times its size in memory (mostly for textures), so it may fail on phones and tablets —
+          close other tabs first.
+        </p>
+      )}
 
       <label htmlFor={rightsId} className="flex items-start gap-2 text-sm">
         <input
