@@ -78,6 +78,17 @@ How Artikin was built, 26 November to 1 December 2026: one supervisor chat and e
 - `d2be3fb` the owner's message-routing flowchart became Figure 15 of the PDF.
 - The handoff notes and the PDF sources (`docs/pdf-source/`) were added to the repo.
 
+### 2 December: GLB bone names, models on every device, static models
+
+- `521ca8b`, `631d385` GLB rigs are mapped by nine bone-naming conventions (ADR-072). A file without bones says "no skeleton"; unknown names quote some of the file's bones and list the missing ones, in neutral copy.
+- **Model library** (ADR-073; the owner wanted a model imported on his phone to show on his laptop too):
+  - server (S3): `9a7de73`, `afa4643`, `9ca604a`, `7b4b7b1`, `77c0ea9`. A private Vercel Blob store with presigned direct `PUT`/`GET` (the file never passes through a function), `user_model` and monthly `model_usage` counters, caps below the Hobby limits, and a local adapter for development and E2E;
+  - client (S8): `6e0232f`, `5995bae`. *Keep a private copy in my account* (on by default, remembered per device), *Keep in my account* for earlier imports, and downloads checked against the SHA-256;
+  - S6's QA (`2f0286b`) found MC-1…MC-5; S3 fixed them in `01919d9` and `f327f76` (migration 0004).
+- **Static models** (ADR-074; the owner agreed to import models frozen in a pose): scene v2 with `props` and a 1 → 2 migration; a server guard so a tab still running v1 can't drop them. Commits `e41efcf`, `05c6a5c`, `ce2c38d`, `ea951ce`, `3113ea8`. Final QA `b9b1f49`: 304 E2E passed; finding ST-1 accepted with corrected docs (`e93814b`).
+- **Compliance incident**, contained: two agents' test servers loaded the owner's real AI key from `.env.local`, and the assistant specs sent synthetic test data to the real provider. Prevention: E2E builds accept only local mock providers (`6dcfbc8`), the harness blanks the keys and the specs need an explicit opt-in (`f4cd28f`, CMP-13), and AGENTS.md gained two gotchas.
+- PDF updated twice (`8c2d5ba`, `b5d6061`): 42 pages, 24 figures.
+
 ## Lessons for agents
 
 - **Line endings:** the repo is LF (`.gitattributes`). Files written by Windows tools may get CRLF; check before staging.
@@ -90,4 +101,8 @@ How Artikin was built, 26 November to 1 December 2026: one supervisor chat and e
 - **`/editor` is static:** whether the assistant shows is decided at build time. After changing AI keys, rebuild locally, or redeploy on Vercel.
 - **Type checking:** `npm run typecheck` uses `tsconfig.typecheck.json`. Builds add `.next-sN` entries to `tsconfig.json`; don't commit them.
 - **Public repository:** no local paths, machine or account names, workplace markers, secrets, real e-mail addresses or franchise names in any file (CMP-02, CMP-07, IP-01). A committed font needs its license next to it (CMP-09), and PDFs may embed only OFL fonts (CMP-12).
-- **Mermaid:** if a node inside a subgraph links outside it, the subgraph's `direction` is ignored; link subgraph to subgraph instead.
+- **Mermaid:** if a node inside a subgraph links outside it, the subgraph's `direction` is ignored; link subgraph to subgraph instead. Keep rows to about six nodes, so text stays legible at page width.
+- **The owner's AI key** is in `.env.local`: start servers only through the harness or with the provider keys set to a space, and run assistant specs only against the mock with `E2E_AI_MOCK=1`. When an incident happens, send the interim rule to every active agent at once.
+- **Shared git index:** several sessions commit in one folder; build commits from a private index (AGENTS.md).
+- **Push an explicit SHA** (`git push origin <sha>:main`), so commits that land while you review don't go out unreviewed. Hold pushes while a schema change is half done.
+- **PDF fonts:** a character the PDF fonts lack (for example CJK) makes Chromium embed a system font, which CMP-12 rejects.
