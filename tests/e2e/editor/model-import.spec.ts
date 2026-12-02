@@ -93,6 +93,7 @@ interface ModelImportHook {
   asset(
     id: string,
   ): { format: string; height: number; missingBones: string[]; drivenNodes: number } | null;
+  cloud(): { availability: string; models: string[]; uploads: Record<string, string> };
 }
 
 function modelStatus(page: Page, id: string): Promise<string | null> {
@@ -101,6 +102,15 @@ function modelStatus(page: Page, id: string): Promise<string | null> {
       .__artikinModelImport;
     return hook ? hook.status(modelId) : null;
   }, id);
+}
+
+/** Whether this page offers an account copy: `unknown` until it has asked (signed in) or decided. */
+function cloudAvailability(page: Page): Promise<string | null> {
+  return page.evaluate(() => {
+    const hook = (window as unknown as { __artikinModelImport?: ModelImportHook })
+      .__artikinModelImport;
+    return hook ? hook.cloud().availability : null;
+  });
 }
 
 /** Records every request that carries a body; the network guard already keeps them on localhost. */
@@ -149,7 +159,11 @@ async function openFigurePanel(editor: EditorPage, figureId = FIGURE): Promise<v
   await expect(editor.page.getByTestId("figure-model-section")).toBeVisible();
 }
 
-/** Drives the import dialog: the file, the rights confirmation, then Import. */
+/**
+ * Drives the import dialog: the file, the rights confirmation, then Import. MOD cases test the
+ * device-only path, so a private account copy (offered to signed-in users when the server keeps
+ * models — MCL, `model-cloud.spec.ts`) is unticked once the page knows whether it is offered.
+ */
 async function importThroughDialog(page: Page, model: ModelFile): Promise<void> {
   const dialog = page.getByTestId("model-import-dialog");
   await expect(dialog).toBeVisible();
@@ -160,6 +174,9 @@ async function importThroughDialog(page: Page, model: ModelFile): Promise<void> 
     "rights not confirmed yet",
   ).toBeDisabled();
   await dialog.getByTestId("model-import-rights").check();
+  await expect.poll(() => cloudAvailability(page)).not.toBe("unknown");
+  const copy = dialog.getByTestId("model-import-cloud-copy");
+  if ((await copy.count()) > 0) await copy.setChecked(false);
   await dialog.getByTestId("model-import-submit").click();
   await expect(dialog).toBeHidden({ timeout: 45_000 });
 }

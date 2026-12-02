@@ -3,7 +3,9 @@
 /**
  * Import pipeline & loading of referenced models (S8, client). The file is read, validated, hashed
  * (SHA-256 → the scene reference id), loaded and analysed in memory, and only then stored in this
- * browser's IndexedDB. No step sends the bytes anywhere.
+ * browser's IndexedDB. Importing sends nothing anywhere; a private copy in the user's account is
+ * uploaded only when they choose it (`cloud-state.ts`, ADR-073). A model missing on this device is
+ * fetched from that account copy when there is one (signed in), verified against its id.
  *
  * Memory (files up to 200 MB): the file is read once; the hash uses those bytes, then they are handed
  * to the loader, which drops them as soon as the parser has its own copy. The file is stored as a
@@ -19,10 +21,7 @@ import {
 } from "@/lib/model-import/format";
 import {
   MODEL_MIME_TYPE,
-  type ModelLibrary,
   availableStorageBytes,
-  createIndexedDbModelLibrary,
-  createMemoryModelLibrary,
   ensureStorageRoom,
   quotaExceededError,
   requestPersistentStorage,
@@ -30,21 +29,12 @@ import {
 } from "@/lib/model-import/storage";
 import type { MannequinModelRef } from "@/lib/scene";
 import { getModelAsset, registerModelAsset, unregisterModelAsset } from "./assets";
+import { ensureCloudLibrary, isInAccount, isSignedIn } from "./cloud-state";
+import { getModelLibrary } from "./library";
 import { getModelStatus, setModelStatus } from "./model-status";
 import type { ImportedModelAsset } from "./types";
 
-let library: ModelLibrary | null = null;
-
-/** The device's model library (IndexedDB; in-memory when IndexedDB is unavailable). */
-export function getModelLibrary(): ModelLibrary {
-  if (!library) library = typeof indexedDB === "undefined" ? createMemoryModelLibrary() : createIndexedDbModelLibrary();
-  return library;
-}
-
-/** Test seam: replace the library (e.g. an in-memory one). */
-export function setModelLibrary(next: ModelLibrary | null): void {
-  library = next;
-}
+export { getModelLibrary, setModelLibrary } from "./library";
 
 export type ImportStage = "read" | "check" | "hash" | "load" | "store";
 
@@ -59,7 +49,11 @@ export const IMPORT_STAGE_LABELS: Record<ImportStage, string> = {
 /** Lets the browser paint between heavy steps (progress stays visible, input stays responsive). */
 const yieldToBrowser = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
-async function loadAsset(id: string, name: string, data: Blob | ArrayBuffer): Promise<ImportedModelAsset> {
+async function loadAsset(
+  id: string,
+  name: string,
+  data: Blob | ArrayBuffer,
+): Promise<ImportedModelAsset> {
   const { loadModelAsset } = await import("./load-model");
   return loadModelAsset({ id, name, data });
 }
@@ -70,7 +64,10 @@ export interface ImportResult {
 }
 
 /** Imports a user's file: validate → hash → load & analyse → store locally → register. */
-export async function importModelFile(file: File, onStage?: (stage: ImportStage) => void): Promise<ImportResult> {
+export async function importModelFile(
+  file: File,
+  onStage?: (stage: ImportStage) => void,
+): Promise<ImportResult> {
   checkModelFileSize(file.size);
   try {
     onStage?.("read");
@@ -100,7 +97,13 @@ export async function importModelFile(file: File, onStage?: (stage: ImportStage)
     onStage?.("store");
     await yieldToBrowser();
     try {
-      const meta = { id, name, format: asset.format, size: file.size, importedAt: new Date().toISOString() };
+      const meta = {
+        id,
+        name,
+        format: asset.format,
+        size: file.size,
+        importedAt: new Date().toISOString(),
+      };
       await library.put(meta, file.slice(0, file.size, MODEL_MIME_TYPE));
     } catch (error) {
       if (!existing) asset.dispose();
@@ -119,11 +122,66 @@ export async function importModelFile(file: File, onStage?: (stage: ImportStage)
 }
 
 const pending = new Map<string, Promise<void>>();
+const downloads = new Map<string, AbortController>();
 
 /**
- * Makes a referenced model available on this device: loads it from IndexedDB once (status
- * `loading` → `ready`), or marks it `missing` when the file isn't here (the figure shows the
- * mannequin). Safe to call repeatedly.
+ * The account's copy of a model, downloaded with progress (status `downloading`), verified (its
+ * SHA-256 must be the id) and kept on this device; null when the account has no copy.
+ */
+async function loadFromAccount(id: string): Promise<ImportedModelAsset | null> {
+  if (!isSignedIn()) return null;
+  await ensureCloudLibrary();
+  if (!isInAccount(id)) return null;
+  const controller = new AbortController();
+  downloads.set(id, controller);
+  try {
+    setModelStatus(id, { state: "downloading", progress: 0 });
+    const cloud = await import("./cloud/cloud-library");
+    let copy = await cloud.fetchFromAccount(id, {
+      signal: controller.signal,
+      onProgress: (loaded, total) => {
+        if (!controller.signal.aborted) {
+          setModelStatus(id, {
+            state: "downloading",
+            progress: total ? Math.floor((loaded / total) * 100) / 100 : null,
+          });
+        }
+      },
+    });
+    if (!copy) return null;
+    setModelStatus(id, { state: "loading" });
+    const name = sanitizeModelName(copy.name);
+    const size = copy.bytes.byteLength;
+    try {
+      // Kept on this device, so the next visit doesn't download it again (no room: this visit only).
+      await ensureStorageRoom(size);
+      const meta = { id, name, format: copy.format, size, importedAt: new Date().toISOString() };
+      await getModelLibrary().put(
+        meta,
+        new Blob([copy.bytes as Uint8Array<ArrayBuffer>], { type: MODEL_MIME_TYPE }),
+      );
+      void requestPersistentStorage();
+    } catch {
+      // The model still shows; it isn't kept.
+    }
+    // Handed over to the loader, which drops the bytes once the parser has its own copy.
+    const loading = loadAsset(id, name, copy.bytes.buffer as ArrayBuffer);
+    copy = null;
+    return await loading;
+  } finally {
+    downloads.delete(id);
+  }
+}
+
+/** Stops a running download from the account (the figure keeps the mannequin; "Download" is offered). */
+export function cancelModelDownload(id: string): void {
+  downloads.get(id)?.abort();
+}
+
+/**
+ * Makes a referenced model available on this device: from IndexedDB, else from the user's account
+ * (signed in, cloud on; status `downloading` → `loading` → `ready`), else marks it `missing` (the
+ * figure shows the mannequin). Safe to call repeatedly.
  */
 export function ensureModelLoaded(id: string): Promise<void> {
   if (getModelAsset(id)) {
@@ -135,18 +193,35 @@ export function ensureModelLoaded(id: string): Promise<void> {
   setModelStatus(id, { state: "loading" });
   const task = (async () => {
     let size = 0;
+    let fromAccount = false;
     try {
       const stored = await getModelLibrary().get(id);
-      if (!stored) {
+      if (stored) {
+        size = stored.meta.size;
+        const asset = await loadAsset(id, stored.meta.name, stored.data);
+        registerModelAsset(asset);
+        setModelStatus(id, { state: "ready" });
+        return;
+      }
+      fromAccount = true;
+      const asset = await loadFromAccount(id);
+      if (!asset) {
         setModelStatus(id, { state: "missing" });
         return;
       }
-      size = stored.meta.size;
-      const asset = await loadAsset(id, stored.meta.name, stored.data);
       registerModelAsset(asset);
       setModelStatus(id, { state: "ready" });
     } catch (error) {
-      setModelStatus(id, { state: "error", message: toModelImportError(error, size).message });
+      if (error instanceof DOMException && error.name === "AbortError") {
+        setModelStatus(id, { state: "missing", inAccount: true });
+        return;
+      }
+      // Account errors (quotas, storage, a damaged copy) are written for people already.
+      const message =
+        error instanceof Error && error.name === "ModelCloudError"
+          ? error.message
+          : toModelImportError(error, size).message;
+      setModelStatus(id, { state: "error", message, retry: fromAccount });
     } finally {
       pending.delete(id);
     }
@@ -159,5 +234,5 @@ export function ensureModelLoaded(id: string): Promise<void> {
 export async function removeModelFromDevice(id: string): Promise<void> {
   await getModelLibrary().remove(id);
   unregisterModelAsset(id);
-  setModelStatus(id, { state: "missing" });
+  setModelStatus(id, { state: "missing", inAccount: isInAccount(id) });
 }

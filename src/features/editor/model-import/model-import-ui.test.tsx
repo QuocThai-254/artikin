@@ -1,13 +1,17 @@
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { MAX_MODEL_BYTES } from "@/lib/model-import/format";
-import { createMemoryModelLibrary } from "@/lib/model-import/storage";
+import { MAX_MODEL_BYTES, formatModelSize } from "@/lib/model-import/format";
+import { createMemoryModelLibrary, sha256Hex } from "@/lib/model-import/storage";
 import { generateHumanoidFile } from "@/lib/model-import/testing/humanoid-fixture";
 import { EditorStoreProvider } from "../store/context";
 import { type EditorStore, createEditorStore } from "../store/editor-store";
-import { setModelLibrary } from "./pipeline";
+import { setModelCloudApi } from "./cloud/cloud-library";
+import { createFakeCloud } from "./cloud/testing";
+import { ensureCloudLibrary, resetCloudLibrary } from "./cloud-state";
+import { setModelStatus } from "./model-status";
+import { getModelLibrary, setModelLibrary } from "./pipeline";
 import { modelImportUi } from "./ui-state";
 import { FigureModelSection, ModelImportRoot } from "./ui";
 
@@ -44,36 +48,53 @@ afterEach(() => {
 
 describe("model import UI", () => {
   // Loads and analyses a real generated model in jsdom: allow for a busy machine.
-  it("requires a file and the rights confirmation, then shows the model on the figure", { timeout: 30_000 }, async () => {
-    const user = userEvent.setup();
-    renderUi();
-    await user.click(screen.getByTestId("figure-model-import"));
-    const submit = await screen.findByTestId("model-import-submit");
-    expect(submit).toBeDisabled();
+  it(
+    "requires a file and the rights confirmation, then shows the model on the figure",
+    { timeout: 30_000 },
+    async () => {
+      const user = userEvent.setup();
+      renderUi();
+      await user.click(screen.getByTestId("figure-model-import"));
+      const submit = await screen.findByTestId("model-import-submit");
+      expect(submit).toBeDisabled();
 
-    const { bytes, fileName } = generateHumanoidFile({ flavor: "vrm1" });
-    await user.upload(screen.getByTestId("model-import-file-input"), new File([bytes as Uint8Array<ArrayBuffer>], fileName));
-    expect(screen.getByText(fileName)).toBeInTheDocument();
-    expect(submit).toBeDisabled();
+      const { bytes, fileName } = generateHumanoidFile({ flavor: "vrm1" });
+      await user.upload(
+        screen.getByTestId("model-import-file-input"),
+        new File([bytes as Uint8Array<ArrayBuffer>], fileName),
+      );
+      expect(screen.getByText(fileName)).toBeInTheDocument();
+      expect(submit).toBeDisabled();
 
-    await user.click(screen.getByTestId("model-import-rights"));
-    expect(submit).toBeEnabled();
-    await user.click(submit);
+      await user.click(screen.getByTestId("model-import-rights"));
+      expect(submit).toBeEnabled();
+      await user.click(submit);
 
-    await waitFor(() => expect(screen.queryByTestId("model-import-dialog")).not.toBeInTheDocument(), { timeout: 25_000 });
-    expect(store.getState().scene.mannequins[0].model).toMatchObject({ source: "local", name: fileName, format: "vrm" });
-    expect(screen.getByTestId("figure-model-name")).toHaveTextContent(fileName);
-    expect(screen.getByTestId("figure-model-use-mannequin")).toBeEnabled();
+      await waitFor(
+        () => expect(screen.queryByTestId("model-import-dialog")).not.toBeInTheDocument(),
+        { timeout: 25_000 },
+      );
+      expect(store.getState().scene.mannequins[0].model).toMatchObject({
+        source: "local",
+        name: fileName,
+        format: "vrm",
+      });
+      expect(screen.getByTestId("figure-model-name")).toHaveTextContent(fileName);
+      expect(screen.getByTestId("figure-model-use-mannequin")).toBeEnabled();
 
-    await user.click(screen.getByTestId("figure-model-use-mannequin"));
-    expect(store.getState().scene.mannequins[0].model).toBeUndefined();
-  });
+      await user.click(screen.getByTestId("figure-model-use-mannequin"));
+      expect(store.getState().scene.mannequins[0].model).toBeUndefined();
+    },
+  );
 
   it("explains files it cannot use", async () => {
     const user = userEvent.setup();
     renderUi();
     act(() => modelImportUi.getState().openImport({ kind: "figure", mannequinId: "fig_1" }));
-    await user.upload(await screen.findByTestId("model-import-file-input"), new File(["not a model"], "notes.glb"));
+    await user.upload(
+      await screen.findByTestId("model-import-file-input"),
+      new File(["not a model"], "notes.glb"),
+    );
     await user.click(screen.getByTestId("model-import-rights"));
     await user.click(screen.getByTestId("model-import-submit"));
     const error = await screen.findByTestId("model-import-error");
@@ -93,7 +114,9 @@ describe("model import UI", () => {
       // Focus outside the dialog (e.g. its content re-rendering) must not let keys through either.
       act(() => (document.activeElement as HTMLElement | null)?.blur());
       await user.keyboard("l{Escape}");
-      await waitFor(() => expect(screen.queryByTestId("model-import-dialog")).not.toBeInTheDocument());
+      await waitFor(() =>
+        expect(screen.queryByTestId("model-import-dialog")).not.toBeInTheDocument(),
+      );
       expect(shortcuts).not.toHaveBeenCalled();
       // Once closed, the editor's shortcuts work again.
       await user.keyboard("l");
@@ -131,5 +154,162 @@ describe("model import UI", () => {
     );
     expect(screen.getByTestId("figure-model-import")).toBeDisabled();
     expect(screen.getByTestId("local-models-open")).toBeDisabled();
+  });
+});
+
+describe("the account library (signed in; fetch and XMLHttpRequest mocked)", () => {
+  let cloud: ReturnType<typeof createFakeCloud>;
+
+  beforeEach(() => {
+    cloud = createFakeCloud();
+    cloud.install();
+    setModelCloudApi(null);
+    resetCloudLibrary();
+    document.cookie = "artikin_auth=1; path=/";
+  });
+
+  afterEach(() => {
+    document.cookie = "artikin_auth=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/";
+    vi.unstubAllGlobals();
+    resetCloudLibrary();
+    window.localStorage.clear();
+  });
+
+  /** A stored file (not a real model: these tests never load it) and the figure showing it. */
+  async function storedModel(name: string, seed: number) {
+    const bytes = Uint8Array.from({ length: 4096 }, (_, i) => (i * seed) & 0xff);
+    const id = await sha256Hex(bytes);
+    await getModelLibrary().put(
+      {
+        id,
+        name,
+        format: "glb",
+        size: bytes.byteLength,
+        importedAt: new Date(2026, 11, seed).toISOString(),
+      },
+      new Blob([bytes]),
+    );
+    return { id, bytes };
+  }
+
+  it(
+    "offers a private copy (on by default, remembered on this device) and uploads it after the import",
+    { timeout: 30_000 },
+    async () => {
+      const user = userEvent.setup();
+      renderUi();
+      await user.click(screen.getByTestId("figure-model-import"));
+      const copy = await screen.findByTestId("model-import-cloud-copy");
+      expect(copy).toBeChecked();
+      expect(screen.getByTestId("model-import-dialog")).not.toHaveTextContent("never uploaded");
+
+      const { bytes, fileName } = generateHumanoidFile({ flavor: "vrm1", height: 1.58 });
+      await user.upload(
+        screen.getByTestId("model-import-file-input"),
+        new File([bytes as Uint8Array<ArrayBuffer>], fileName),
+      );
+      expect(screen.getByTestId("model-import-dialog")).toHaveTextContent(
+        `Uploads ${formatModelSize(bytes.byteLength)}.`,
+      );
+      await user.click(copy);
+      expect(window.localStorage.getItem("artikin:model-copy:v1")).toBe("off");
+      await user.click(copy);
+      expect(window.localStorage.getItem("artikin:model-copy:v1")).toBe("on");
+
+      await user.click(screen.getByTestId("model-import-rights"));
+      await user.click(screen.getByTestId("model-import-submit"));
+      await waitFor(
+        () => expect(screen.queryByTestId("model-import-dialog")).not.toBeInTheDocument(),
+        { timeout: 25_000 },
+      );
+      await waitFor(() =>
+        expect(screen.getByTestId("figure-model-in-account")).toBeInTheDocument(),
+      );
+      const id = store.getState().scene.mannequins[0].model?.id ?? "";
+      expect(cloud.models.has(id)).toBe(true);
+    },
+  );
+
+  it("keeps a model imported earlier in one tap; a failed upload offers Retry upload", async () => {
+    const user = userEvent.setup();
+    const { id } = await storedModel("earlier.glb", 3);
+    act(() =>
+      store
+        .getState()
+        .setMannequinModel("fig_1", { source: "local", id, name: "earlier.glb", format: "glb" }),
+    );
+    setModelStatus(id, { state: "ready" });
+    render(
+      <EditorStoreProvider value={store}>
+        <FigureModelSection mannequinId="fig_1" editable />
+      </EditorStoreProvider>,
+    );
+    await act(() => ensureCloudLibrary());
+
+    cloud.failNext(
+      "put",
+      cloud.apiError(
+        503,
+        "MODEL_STORAGE_UNAVAILABLE",
+        "Model storage is unavailable right now. Try again later.",
+      ),
+      3,
+    );
+    await user.click(screen.getByTestId("figure-model-keep"));
+    expect(await screen.findByTestId("figure-model-upload-failed")).toHaveTextContent(
+      "Model storage is unavailable right now.",
+    );
+
+    await user.click(screen.getByTestId("figure-model-upload-retry"));
+    expect(await screen.findByTestId("figure-model-in-account")).toBeInTheDocument();
+    expect(screen.queryByTestId("figure-model-keep")).not.toBeInTheDocument();
+  });
+
+  it("lists models on this device and in the account, with usage, download, keep and delete", async () => {
+    const user = userEvent.setup();
+    const local = await storedModel("on-device.glb", 5);
+    const remote = Uint8Array.from({ length: 2048 }, (_, i) => (i * 7) & 0xff);
+    const remoteId = await sha256Hex(remote);
+    cloud.seed(remoteId, remote, "in-account.glb", "glb");
+    renderUi();
+    act(() => modelImportUi.getState().openLibrary("fig_1"));
+
+    const dialog = await screen.findByTestId("local-models-dialog");
+    await waitFor(() => expect(within(dialog).getAllByTestId("local-model-item")).toHaveLength(2));
+    expect(within(dialog).getByTestId("local-models-usage")).toHaveTextContent(
+      `Your account: 1 of 5 models · ${formatModelSize(remote.byteLength)} of 400.0 MB`,
+    );
+    const item = (id: string) =>
+      within(dialog)
+        .getAllByTestId("local-model-item")
+        .find((el) => el.dataset.modelId === id) as HTMLElement;
+    expect(item(local.id)).toHaveAttribute("data-on-device", "true");
+    expect(within(item(local.id)).getByTestId("local-model-keep")).toBeInTheDocument();
+    expect(within(item(remoteId)).getByTestId("local-model-badge-account")).toBeInTheDocument();
+    expect(within(item(remoteId)).getByTestId("local-model-download")).toBeInTheDocument();
+    expect(within(item(remoteId)).queryByTestId("local-model-remove")).not.toBeInTheDocument();
+
+    await user.click(within(item(local.id)).getByTestId("local-model-keep"));
+    await waitFor(() =>
+      expect(within(item(local.id)).getByTestId("local-model-badge-account")).toBeInTheDocument(),
+    );
+
+    await user.click(within(item(remoteId)).getByTestId("local-model-delete-account"));
+    expect(item(remoteId)).toHaveTextContent("Other devices show the mannequin instead.");
+    await user.click(within(item(remoteId)).getByTestId("local-model-delete-account-confirm"));
+    await waitFor(() => expect(within(dialog).getAllByTestId("local-model-item")).toHaveLength(1));
+    expect(cloud.models.has(remoteId)).toBe(false);
+  });
+
+  it("shows none of it to guests and asks the server nothing", async () => {
+    document.cookie = "artikin_auth=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/";
+    const user = userEvent.setup();
+    renderUi();
+    await user.click(screen.getByTestId("figure-model-import"));
+    expect(await screen.findByTestId("model-import-dialog")).toHaveTextContent(
+      "It stays on this device and is never uploaded.",
+    );
+    expect(screen.queryByTestId("model-import-cloud-copy")).not.toBeInTheDocument();
+    expect(cloud.fetch).not.toHaveBeenCalled();
   });
 });

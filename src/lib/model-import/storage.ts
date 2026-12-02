@@ -1,8 +1,8 @@
 /**
  * Local model library (S8): model files stay in this browser's IndexedDB, keyed by the SHA-256
- * digest of their bytes. Nothing here talks to the network — files are never uploaded; scenes only
- * store the `{ source: "local", id, name, format }` reference. Files are stored and returned as
- * Blobs, so storing a picked file needs no copy of it in memory.
+ * digest of their bytes. Nothing here talks to the network (an opt-in account copy is the cloud
+ * client's job, ADR-073); scenes only store the `{ source: "local", id, name, format }` reference.
+ * Files are stored and returned as Blobs, so storing a picked file needs no copy of it in memory.
  */
 
 import type { ModelFormat } from "@/lib/scene";
@@ -92,7 +92,8 @@ export async function requestPersistentStorage(): Promise<boolean> {
   }
 }
 
-const sortNewestFirst = (list: StoredModelMeta[]) => list.sort((a, b) => b.importedAt.localeCompare(a.importedAt));
+const sortNewestFirst = (list: StoredModelMeta[]) =>
+  list.sort((a, b) => b.importedAt.localeCompare(a.importedAt));
 
 /** In-memory library (tests, and browsers without IndexedDB for the current session only). */
 export function createMemoryModelLibrary(): ModelLibrary {
@@ -138,9 +139,15 @@ function toImportError(error: unknown): ModelImportError {
   if (name === "QuotaExceededError") return quotaExceededError(null, null);
   if (name === "NotReadableError") {
     // The picked file changed or moved before it was stored.
-    return new ModelImportError("LOAD_FAILED", "The file could not be read — it may have been moved or changed. Choose it again.");
+    return new ModelImportError(
+      "LOAD_FAILED",
+      "The file could not be read — it may have been moved or changed. Choose it again.",
+    );
   }
-  return new ModelImportError("STORAGE_UNAVAILABLE", "This browser doesn't allow storing models (private window or storage disabled).");
+  return new ModelImportError(
+    "STORAGE_UNAVAILABLE",
+    "This browser doesn't allow storing models (private window or storage disabled).",
+  );
 }
 
 /** IndexedDB library ("artikin-models": `meta` and `files` stores, keyed by id). */
@@ -150,7 +157,9 @@ export function createIndexedDbModelLibrary(dbName = "artikin-models"): ModelLib
     if (!opening) {
       opening = new Promise<IDBDatabase>((resolve, reject) => {
         if (typeof indexedDB === "undefined") {
-          reject(new ModelImportError("STORAGE_UNAVAILABLE", "This browser has no IndexedDB storage."));
+          reject(
+            new ModelImportError("STORAGE_UNAVAILABLE", "This browser has no IndexedDB storage."),
+          );
           return;
         }
         const req = indexedDB.open(dbName, DB_VERSION);
@@ -161,7 +170,10 @@ export function createIndexedDbModelLibrary(dbName = "artikin-models"): ModelLib
         };
         req.onsuccess = () => resolve(req.result);
         req.onerror = () => reject(req.error);
-        req.onblocked = () => reject(new ModelImportError("STORAGE_UNAVAILABLE", "Model storage is busy in another tab."));
+        req.onblocked = () =>
+          reject(
+            new ModelImportError("STORAGE_UNAVAILABLE", "Model storage is busy in another tab."),
+          );
       }).catch((error: unknown) => {
         opening = null;
         throw toImportError(error);

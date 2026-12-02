@@ -23,6 +23,15 @@ import {
 import { useReturnFocus } from "../hooks/use-return-focus";
 import { useEditorStore } from "../store/context";
 import { addFigureWithModel, applyModelToFigure } from "./apply-model";
+import {
+  accountRoomProblem,
+  ensureCloudLibrary,
+  isCloudEnabled,
+  keepCopyPreference,
+  keepModelInAccount,
+  setKeepCopyPreference,
+  useCloudLibrary,
+} from "./cloud-state";
 import { IMPORT_STAGE_LABELS, type ImportStage, importModelFile } from "./pipeline";
 import { type ImportTarget, modelImportUi, useModelImportUi } from "./ui-state";
 
@@ -38,7 +47,11 @@ export function ModelImportDialog() {
       open={target !== null}
       onOpenChange={(o) => !o && !busy && modelImportUi.getState().closeImport()}
     >
-      <DialogContent data-testid="model-import-dialog" className="sm:max-w-lg" onCloseAutoFocus={returnFocus}>
+      <DialogContent
+        data-testid="model-import-dialog"
+        className="sm:max-w-lg"
+        onCloseAutoFocus={returnFocus}
+      >
         {target && <ImportForm target={target} onBusyChange={setBusy} />}
       </DialogContent>
     </Dialog>
@@ -59,9 +72,21 @@ function ImportForm({
   const [stage, setStage] = useState<ImportStage | null>(null);
   const [error, setError] = useState<{ code: string; message: string } | null>(null);
   const [dragging, setDragging] = useState(false);
+  const [keepCopy, setKeepCopy] = useState(keepCopyPreference);
   const inputRef = useRef<HTMLInputElement>(null);
   const rightsId = useId();
+  const copyId = useId();
   const busy = stage !== null;
+  // The account copy is offered only when the server says the account can keep models.
+  const cloudOn = useCloudLibrary(isCloudEnabled);
+  const roomProblem = useCloudLibrary((s) =>
+    file && cloudOn ? accountRoomProblem(file.size, s) : null,
+  );
+  const uploadCopy = cloudOn && keepCopy && !roomProblem;
+
+  useEffect(() => {
+    void ensureCloudLibrary();
+  }, []);
 
   useEffect(() => {
     onBusyChange(busy);
@@ -104,11 +129,18 @@ function ImportForm({
         );
       }
       const noFingers = asset.missingBones.some((b) => b.endsWith("IndexProximal"));
-      toast.success(`“${ref.name}” is ready — it stays on this device.`, {
-        description: noFingers
-          ? "This model has no finger bones, so hand poses won't show on it."
-          : undefined,
-      });
+      // The local import is done; the account copy uploads in the background (Body model shows it).
+      if (uploadCopy) void keepModelInAccount(ref.id, file);
+      toast.success(
+        uploadCopy
+          ? `“${ref.name}” is ready — a private copy is uploading to your account.`
+          : `“${ref.name}” is ready — it stays on this device.`,
+        {
+          description: noFingers
+            ? "This model has no finger bones, so hand poses won't show on it."
+            : undefined,
+        },
+      );
       modelImportUi.getState().closeImport();
     } catch (err) {
       setError({
@@ -127,7 +159,8 @@ function ImportForm({
         <DialogTitle>Import your own model</DialogTitle>
         <DialogDescription>
           A VRM (1.0 or 0.x) or a GLB with a humanoid skeleton, up to {MAX_MODEL_SIZE_LABEL}. It
-          follows the figure&apos;s pose, presets and lights, and is stored only in this browser.
+          follows the figure&apos;s pose, presets and lights, and is stored
+          {cloudOn ? " in this browser." : " only in this browser."}
         </DialogDescription>
       </DialogHeader>
 
@@ -198,10 +231,39 @@ function ImportForm({
           onChange={(e) => setRights(e.target.checked)}
         />
         <span>
-          I own this model or have permission to use it. It stays on this device and is never
-          uploaded.
+          I own this model or have permission to use it.
+          {cloudOn ? "" : " It stays on this device and is never uploaded."}
         </span>
       </label>
+
+      {cloudOn && (
+        <div className="flex flex-col gap-1">
+          <label htmlFor={copyId} className="flex items-start gap-2 text-sm">
+            <input
+              id={copyId}
+              type="checkbox"
+              data-testid="model-import-cloud-copy"
+              className="mt-0.5 size-4 shrink-0 accent-primary"
+              checked={uploadCopy}
+              disabled={busy || roomProblem !== null}
+              onChange={(e) => {
+                setKeepCopy(e.target.checked);
+                setKeepCopyPreference(e.target.checked);
+              }}
+            />
+            <span>
+              Keep a private copy in my account — it opens on your other devices; only you can
+              access it.
+              {file && !roomProblem ? ` Uploads ${formatModelSize(file.size)}.` : ""}
+            </span>
+          </label>
+          {roomProblem && (
+            <p data-testid="model-import-cloud-room" className="pl-6 text-xs text-muted-foreground">
+              {roomProblem} The model stays on this device.
+            </p>
+          )}
+        </div>
+      )}
 
       {busy && (
         <div
@@ -246,10 +308,21 @@ function ImportForm({
 
       <p className="flex items-start gap-1.5 text-xs text-muted-foreground">
         <ShieldCheck aria-hidden className="mt-px size-3.5 shrink-0" />
-        Saved workspaces keep only a reference to the model — neither the file nor any picture of it
-        is uploaded, so workspace thumbnails aren&apos;t updated while a scene shows an imported
-        model. On another device the figure shows the mannequin until you import the same file
-        there.
+        {cloudOn ? (
+          <span>
+            Saved workspaces keep only a reference to the model. A private copy is stored in your
+            account so the model opens on your other devices; no picture of it is uploaded, so
+            workspace thumbnails aren&apos;t updated while a scene shows an imported model. Without
+            a copy, other devices show the mannequin until you import the same file there.
+          </span>
+        ) : (
+          <span>
+            Saved workspaces keep only a reference to the model — neither the file nor any picture
+            of it is uploaded, so workspace thumbnails aren&apos;t updated while a scene shows an
+            imported model. On another device the figure shows the mannequin until you import the
+            same file there.
+          </span>
+        )}
       </p>
 
       <DialogFooter>

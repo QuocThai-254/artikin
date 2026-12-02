@@ -153,8 +153,9 @@ function hasControlCharacters(text: string): boolean {
 /**
  * Reference to a model the user imported on their own device (added by S8, additive). Only this
  * reference is stored in documents — the file itself stays in the browser's IndexedDB, keyed by
- * its SHA-256 digest, and is never uploaded. Absent = the procedural mannequin. A device without
- * the file shows the mannequin instead (pose preserved).
+ * its SHA-256 digest (and, if the user chose it, in a private copy in their account: ADR-073).
+ * Absent = the procedural mannequin. A device without the file (and no account copy) shows the
+ * mannequin instead (pose preserved).
  */
 export const MannequinModelRefSchema = z.object({
   source: z.literal("local"),

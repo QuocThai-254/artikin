@@ -3,7 +3,9 @@
 import { useEffect, useRef } from "react";
 import { toast } from "sonner";
 
+import { useAuthHintState } from "@/components/auth-switch";
 import { useEditor } from "../store/context";
+import { cloudLibrary, ensureCloudLibrary, isCloudEnabled, resetCloudLibrary } from "./cloud-state";
 import { LocalModelsDialog } from "./local-models-dialog";
 import { ModelImportDialog } from "./model-import-dialog";
 import { getModelStatus, subscribeModelStatus } from "./model-status";
@@ -12,33 +14,53 @@ import { isModelImportDialogOpen } from "./ui-state";
 
 /**
  * Model import root (mount once inside the editor store provider): loads the models the scene
- * references from this browser's storage, tells the user when one is missing on this device (the
- * figure shows the mannequin meanwhile), and hosts the import / saved-models dialogs.
+ * references — from this browser's storage, else from the signed-in user's account copy — tells the
+ * user when one is missing (the figure shows the mannequin meanwhile), and hosts the import /
+ * saved-models dialogs.
  */
 export function ModelImportRoot() {
   const refs = useEditor((s) => {
     const seen = new Map<string, string>();
-    for (const m of s.scene.mannequins) if (m.model && !seen.has(m.model.id)) seen.set(m.model.id, m.model.name);
+    for (const m of s.scene.mannequins)
+      if (m.model && !seen.has(m.model.id)) seen.set(m.model.id, m.model.name);
     return JSON.stringify([...seen.entries()].sort());
   });
   const notified = useRef(new Set<string>());
+  const authHint = useAuthHintState();
+
+  useEffect(() => {
+    // Signing out (here or in another tab) forgets the account's models; no requests for guests.
+    if (authHint !== "in") resetCloudLibrary("signed-out");
+  }, [authHint]);
 
   useEffect(() => {
     const entries = JSON.parse(refs) as [string, string][];
-    for (const [id] of entries) void ensureModelLoaded(id);
+    // The account's list tells the Body model section whether a copy is kept (signed in only).
+    if (entries.length && authHint === "in") void ensureCloudLibrary();
+    for (const [id] of entries) {
+      // A download the user cancelled restarts only from its "Download" button.
+      const status = getModelStatus(id);
+      if (status?.state === "missing" && status.inAccount) continue;
+      void ensureModelLoaded(id);
+    }
     const check = () => {
       for (const [id, name] of entries) {
-        if (getModelStatus(id)?.state !== "missing" || notified.current.has(id)) continue;
+        const status = getModelStatus(id);
+        if (status?.state !== "missing" || status.inAccount || notified.current.has(id)) continue;
         notified.current.add(id);
-        toast.warning(`“${name}” isn't on this device — showing the mannequin instead.`, {
+        const where = isCloudEnabled(cloudLibrary.getState())
+          ? "isn't on this device or in your account"
+          : "isn't on this device";
+        toast.warning(`“${name}” ${where} — showing the mannequin instead.`, {
           id: `model-missing-${id}`,
-          description: "The pose is kept. Re-import the file from the figure's properties to see the model here.",
+          description:
+            "The pose is kept. Re-import the file from the figure's properties to see the model here.",
         });
       }
     };
     check();
     return subscribeModelStatus(check);
-  }, [refs]);
+  }, [refs, authHint]);
 
   useEffect(() => {
     // The editor's shortcuts (window, bubble phase) must not act behind these dialogs: Escape would

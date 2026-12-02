@@ -6,13 +6,18 @@
  */
 
 import { getModelAsset } from "./assets";
+import { cloudLibrary } from "./cloud-state";
 import { getModelStatus } from "./model-status";
 
 export interface ModelImportTestHook {
-  /** Loading status of a model on this device (`loading`, `ready`, `missing`, `error`) or null. */
+  /** Status of a model on this device (`loading`, `downloading`, `ready`, `missing`, `error`) or null. */
   status: (id: string) => string | null;
   /** Summary of a loaded model: format, height (m), missing optional bones and driven node count. */
-  asset: (id: string) => { format: string; height: number; missingBones: string[]; drivenNodes: number } | null;
+  asset: (
+    id: string,
+  ) => { format: string; height: number; missingBones: string[]; drivenNodes: number } | null;
+  /** The account library as this page knows it: availability, kept model ids, uploads by id. */
+  cloud: () => { availability: string; models: string[]; uploads: Record<string, string> };
 }
 
 export function installModelImportTestHook(): () => void {
@@ -26,6 +31,14 @@ export function installModelImportTestHook(): () => void {
         height: asset.figureModel.layout.dims.height,
         missingBones: [...asset.missingBones],
         drivenNodes: asset.plan.bones.length,
+      };
+    },
+    cloud: () => {
+      const state = cloudLibrary.getState();
+      return {
+        availability: state.availability,
+        models: Object.keys(state.models).sort(),
+        uploads: Object.fromEntries(Object.entries(state.uploads).map(([id, u]) => [id, u.state])),
       };
     },
   };

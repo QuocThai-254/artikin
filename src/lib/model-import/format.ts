@@ -9,8 +9,8 @@ import { MODEL_NAME_MAX_LENGTH, type ModelFormat } from "@/lib/scene";
 const MIB = 1024 * 1024;
 
 /**
- * Largest accepted file: 200 MB (owner request 2026-11-30; 50 MB before). The limit is the
- * browser's only: files are never uploaded, so it guards memory and storage on the user's device.
+ * Largest accepted file: 200 MB (owner request 2026-11-30; 50 MB before). It guards memory and
+ * storage on the user's device; the account library (ADR-073) keeps files up to the same size.
  */
 export const MAX_MODEL_BYTES = 200 * MIB;
 
@@ -58,14 +58,19 @@ export class ModelImportError extends Error {
 export function checkModelFileSize(size: number): void {
   if (size <= 0) throw new ModelImportError("EMPTY_FILE", "The file is empty.");
   if (size > MAX_MODEL_BYTES) {
-    throw new ModelImportError("TOO_LARGE", `The file is ${formatModelSize(size)}; the limit is ${MAX_MODEL_SIZE_LABEL}.`);
+    throw new ModelImportError(
+      "TOO_LARGE",
+      `The file is ${formatModelSize(size)}; the limit is ${MAX_MODEL_SIZE_LABEL}.`,
+    );
   }
 }
 
 /** Allocation failures: V8 throws a `RangeError` ("Array buffer allocation failed"), others say "out of memory". */
 export function isOutOfMemoryError(error: unknown): boolean {
   if (error instanceof RangeError) return true;
-  return error instanceof Error && /out of memory|allocation failed|allocation size/i.test(error.message);
+  return (
+    error instanceof Error && /out of memory|allocation failed|allocation size/i.test(error.message)
+  );
 }
 
 /**
@@ -82,7 +87,10 @@ export function toModelImportError(error: unknown, size: number): ModelImportErr
   }
   const name = error instanceof DOMException || error instanceof Error ? error.name : "";
   if (name === "NotReadableError" || name === "NotFoundError") {
-    return new ModelImportError("LOAD_FAILED", "The file could not be read — it may have been moved or changed. Choose it again.");
+    return new ModelImportError(
+      "LOAD_FAILED",
+      "The file could not be read — it may have been moved or changed. Choose it again.",
+    );
   }
   const detail = error instanceof Error && error.message ? `: ${error.message}` : ".";
   return new ModelImportError("LOAD_FAILED", `The model could not be loaded${detail}`);
@@ -118,36 +126,63 @@ export function inspectModelFile(bytes: Uint8Array): ModelFileInfo {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   if (bytes.byteLength < 20 || view.getUint32(0, true) !== GLB_MAGIC) {
     let first = 0;
-    while (first < bytes.byteLength && first < 64 && /\s/.test(String.fromCharCode(bytes[first]))) first += 1;
+    while (first < bytes.byteLength && first < 64 && /\s/.test(String.fromCharCode(bytes[first])))
+      first += 1;
     if (bytes[first] === 0x7b) {
-      throw new ModelImportError("NOT_GLB", "This looks like a text glTF (.gltf). Export the model as binary glTF (.glb) or VRM.");
+      throw new ModelImportError(
+        "NOT_GLB",
+        "This looks like a text glTF (.gltf). Export the model as binary glTF (.glb) or VRM.",
+      );
     }
     if (startsWithText(bytes, "Kaydara FBX Binary")) {
-      throw new ModelImportError("NOT_GLB", "FBX files aren't supported. Convert the model to binary glTF (.glb) or VRM first.");
+      throw new ModelImportError(
+        "NOT_GLB",
+        "FBX files aren't supported. Convert the model to binary glTF (.glb) or VRM first.",
+      );
     }
     throw new ModelImportError("NOT_GLB", "This isn't a VRM or GLB file.");
   }
   const version = view.getUint32(4, true);
-  if (version !== 2) throw new ModelImportError("UNSUPPORTED_GLTF_VERSION", `glTF version ${version} isn't supported (glTF 2.0 only).`);
+  if (version !== 2)
+    throw new ModelImportError(
+      "UNSUPPORTED_GLTF_VERSION",
+      `glTF version ${version} isn't supported (glTF 2.0 only).`,
+    );
   const total = view.getUint32(8, true);
   const jsonLength = view.getUint32(12, true);
-  if (total > bytes.byteLength || view.getUint32(16, true) !== CHUNK_JSON || 20 + jsonLength > bytes.byteLength) {
+  if (
+    total > bytes.byteLength ||
+    view.getUint32(16, true) !== CHUNK_JSON ||
+    20 + jsonLength > bytes.byteLength
+  ) {
     throw new ModelImportError("CORRUPT_FILE", "The file is truncated or damaged.");
   }
   let json: unknown;
   try {
-    json = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(20, 20 + jsonLength)));
+    json = JSON.parse(
+      new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(20, 20 + jsonLength)),
+    );
   } catch {
     throw new ModelImportError("CORRUPT_FILE", "The file's glTF data is damaged.");
   }
-  if (!isRecord(json) || !isRecord(json.asset) || typeof json.asset.version !== "string" || !json.asset.version.startsWith("2.")) {
+  if (
+    !isRecord(json) ||
+    !isRecord(json.asset) ||
+    typeof json.asset.version !== "string" ||
+    !json.asset.version.startsWith("2.")
+  ) {
     throw new ModelImportError("UNSUPPORTED_GLTF_VERSION", "Only glTF 2.0 models are supported.");
   }
-  const required = Array.isArray(json.extensionsRequired) ? json.extensionsRequired.filter((e): e is string => typeof e === "string") : [];
+  const required = Array.isArray(json.extensionsRequired)
+    ? json.extensionsRequired.filter((e): e is string => typeof e === "string")
+    : [];
   for (const extension of required) {
     const label = UNSUPPORTED_REQUIRED_EXTENSIONS[extension];
     if (label) {
-      throw new ModelImportError("UNSUPPORTED_EXTENSION", `This file uses ${label}, which isn't supported. Re-export the model without it.`);
+      throw new ModelImportError(
+        "UNSUPPORTED_EXTENSION",
+        `This file uses ${label}, which isn't supported. Re-export the model without it.`,
+      );
     }
   }
   const extensions = isRecord(json.extensions) ? json.extensions : {};
@@ -157,7 +192,10 @@ export function inspectModelFile(bytes: Uint8Array): ModelFileInfo {
     for (const item of list) {
       const uri = isRecord(item) ? item.uri : undefined;
       if (typeof uri === "string" && !uri.startsWith("data:")) {
-        throw new ModelImportError("EXTERNAL_RESOURCES", "This file refers to external files. Export a self-contained GLB or VRM (embedded textures).");
+        throw new ModelImportError(
+          "EXTERNAL_RESOURCES",
+          "This file refers to external files. Export a self-contained GLB or VRM (embedded textures).",
+        );
       }
     }
   }
