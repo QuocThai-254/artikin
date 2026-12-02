@@ -29,6 +29,13 @@
       "when": 1796201416617,
       "tag": "0003_model_cloud",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796211567127,
+      "tag": "0004_model_cloud_tombstones",
+      "breakpoints": true
     }
   ]
 }

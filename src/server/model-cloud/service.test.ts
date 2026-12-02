@@ -1,8 +1,9 @@
+import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { modelUsage, user, userModel } from "@/lib/db/schema";
 import { createTestDb, type TestDatabase } from "@/lib/db/test-utils";
-import { MODEL_CLOUD_DEFAULT_LIMITS, MODEL_CLOUD_MAX_FILE_BYTES } from "@/lib/model-cloud/contract";
+import { MODEL_CLOUD_DEFAULT_LIMITS, MODEL_CLOUD_MAX_FILE_BYTES, MODEL_COMPLETE_CHECK_LIMIT } from "@/lib/model-cloud/contract";
 
 import { AppError, ModelStorageUnavailableError } from "../errors";
 import type { ModelCloudConfig } from "./config";
@@ -14,6 +15,7 @@ const ANA: ModelCloudUser = { id: "ana", email: "ana@example.com" };
 const BEN: ModelCloudUser = { id: "ben", email: "ben@example.com" };
 const START = new Date("2026-12-02T10:00:00.000Z");
 const MINUTE = 60 * 1000;
+const at = (minutes: number) => new Date(START.getTime() + minutes * MINUTE);
 
 const BASE_CONFIG: ModelCloudConfig = {
   storage: "local",
@@ -21,7 +23,8 @@ const BASE_CONFIG: ModelCloudConfig = {
   allowedEmails: null,
   limits: { ...MODEL_CLOUD_DEFAULT_LIMITS },
   uploadUrlTtlMs: 30 * MINUTE,
-  downloadUrlTtlMs: 15 * MINUTE,
+  downloadUrlTtlMs: 2 * MINUTE,
+  downloadTicketTtlMs: 15 * MINUTE,
   pendingGraceMs: 30 * MINUTE,
 };
 
@@ -147,13 +150,36 @@ describe("model cloud service", () => {
     expect(await service().library(ANA)).toMatchObject({ models: [model], usage: { models: 1, uploadsThisMonth: 1 } });
   });
 
-  it("renews an upload in progress without counting another upload", async () => {
+  it("renews an upload in progress without counting another upload, keeping the latest expiry", async () => {
     await service().reserve(ANA, request(1));
-    clock = new Date(START.getTime() + 20 * MINUTE);
+    clock = at(20);
     const renewed = await service().reserve(ANA, request(1, 10 * MIB, { name: "Renamed.vrm" }));
-    expect(renewed).toMatchObject({ status: "upload", upload: { expiresAt: new Date(clock.getTime() + 30 * MINUTE).toISOString() } });
-    expect(await rows()).toMatchObject([{ name: "Renamed.vrm", status: "pending" }]);
+    expect(renewed).toMatchObject({ status: "upload", upload: { expiresAt: at(50).toISOString() } });
+    expect(await rows()).toMatchObject([{ name: "Renamed.vrm", status: "pending", uploadExpiresAt: at(50) }]);
+    // A shorter instruction (E2E overrides) never shortens the row's: the longer one still works.
+    await service({ uploadUrlTtlMs: MINUTE }).reserve(ANA, request(1));
+    expect(await rows()).toMatchObject([{ uploadExpiresAt: at(50) }]);
     expect(await service().library(ANA)).toMatchObject({ usage: { models: 1, uploadsThisMonth: 1 } });
+  });
+
+  it("refuses another size for a model while its reservation holds its place", async () => {
+    await service().reserve(ANA, request(1, 64));
+    const conflict = await rejection(service().reserve(ANA, request(1, 1)));
+    expect(conflict).toMatchObject({
+      code: "MODEL_SIZE_CONFLICT",
+      status: 409,
+      details: { expected: 64, actual: 1, resetsAt: at(60).toISOString() },
+    });
+    expect(conflict.message).toBe(
+      "This model is already being saved to your account as a file of another size. Try again in about 60 minutes. The model still works on this device.",
+    );
+    expect(await rows()).toMatchObject([{ sizeBytes: 64, status: "pending" }]);
+    expect(await service().library(ANA)).toMatchObject({ usage: { models: 1, bytes: 64, uploadsThisMonth: 1 } });
+
+    // Once its instruction can't store a file any more, another size is a new reservation.
+    clock = at(60);
+    expect(await service().reserve(ANA, request(1, 1))).toMatchObject({ status: "upload" });
+    expect(await rows()).toMatchObject([{ sizeBytes: 1, status: "pending" }]);
   });
 
   it("validates the request and refuses files over the 200 MB limit with 413", async () => {
@@ -187,6 +213,17 @@ describe("model cloud service", () => {
     );
     // A refusal counts nothing.
     expect(await service().library(BEN)).toMatchObject({ usage: { models: 2, uploadsThisMonth: 2 } });
+  });
+
+  it("says when a recently deleted model still counts toward the limit", async () => {
+    for (let n = 1; n <= 5; n += 1) await service().reserve(ANA, request(n, MIB));
+    clock = at(10);
+    await service().remove(ANA, modelId(1));
+    const count = await rejection(service().reserve(ANA, request(6, MIB)));
+    expect(count).toMatchObject({ code: "MODEL_LIMIT_REACHED", details: { kind: "count", limit: 5, count: 5 } });
+    expect(count.message).toBe(
+      "Your account already keeps 5 models, the limit. Delete one in Saved models to keep this one too. A model you deleted recently still counts for about 50 minutes. The model still works on this device.",
+    );
   });
 
   it("stops at the site's storage cap across accounts without counting the refused upload", async () => {
@@ -245,7 +282,7 @@ describe("model cloud service", () => {
     expect(store.files.size).toBe(0);
   });
 
-  it("completes only a stored file of the declared size", async () => {
+  it("completes only a stored file of the declared size; a wrong one goes, the reservation keeps its place", async () => {
     await service().reserve(ANA, request(1, 5 * MIB));
     expect(await rejection(service().complete(ANA, modelId(1)))).toMatchObject({ code: "MODEL_UPLOAD_INCOMPLETE", status: 409 });
 
@@ -253,14 +290,49 @@ describe("model cloud service", () => {
     const mismatch = await rejection(service().complete(ANA, modelId(1)));
     expect(mismatch).toMatchObject({ code: "MODEL_SIZE_MISMATCH", status: 422, details: { expected: 5 * MIB, actual: 4 * MIB } });
     expect(store.files.has(keyOf("ana", 1))).toBe(false);
-    expect(await rows()).toEqual([]);
+    // Its instruction can still store a file, so the row stays counted; asking again renews it for free.
+    expect(await rows()).toMatchObject([{ status: "pending", sizeBytes: 5 * MIB }]);
+    expect((await rejection(service().complete(ANA, modelId(1)))).code).toBe("MODEL_UPLOAD_INCOMPLETE");
+    expect(await service().reserve(ANA, request(1, 5 * MIB))).toMatchObject({ status: "upload" });
+    expect(await service().library(ANA)).toMatchObject({ usage: { models: 1, bytes: 5 * MIB, uploadsThisMonth: 1 } });
+    store.files.set(keyOf("ana", 1), 5 * MIB);
+    expect(await service().complete(ANA, modelId(1))).toMatchObject({ model: { id: modelId(1), size: 5 * MIB } });
 
     await service().reserve(ANA, request(2, MIB));
-    clock = new Date(START.getTime() + 61 * MINUTE);
+    clock = at(61);
     store.files.set(keyOf("ana", 2), MIB);
     expect(await rejection(service().complete(ANA, modelId(2)))).toMatchObject({ code: "NOT_FOUND", message: "This upload has expired. Save the model to your account again." });
-    expect(await rows()).toEqual([]);
-    expect(store.files.size).toBe(0);
+    expect((await rows()).map((row) => row.id)).toEqual([modelId(1)]);
+    expect(store.files.has(keyOf("ana", 2))).toBe(false);
+  });
+
+  it("lets one reservation check its file a limited number of times", async () => {
+    await service().reserve(ANA, request(1, MIB));
+    for (let n = 0; n < MODEL_COMPLETE_CHECK_LIMIT; n += 1) {
+      expect((await rejection(service().complete(ANA, modelId(1)))).code).toBe("MODEL_UPLOAD_INCOMPLETE");
+    }
+    clock = at(20);
+    const stat = vi.spyOn(store.storage, "stat");
+    store.files.set(keyOf("ana", 1), MIB);
+    const limited = await rejection(service().complete(ANA, modelId(1)));
+    expect(limited).toMatchObject({
+      code: "MODEL_COMPLETE_LIMIT_REACHED",
+      status: 429,
+      details: { limit: MODEL_COMPLETE_CHECK_LIMIT, resetsAt: at(60).toISOString() },
+    });
+    expect(limited.message).toBe(
+      "Saving this model to your account was tried too many times. Try again in about 40 minutes. The model still works on this device.",
+    );
+    expect(stat).not.toHaveBeenCalled();
+    // Renewing doesn't start over.
+    expect((await rejection(service().reserve(ANA, request(1, MIB)))).code).toBe("MODEL_COMPLETE_LIMIT_REACHED");
+
+    // Once it has expired, saving the model again is a new reservation with fresh checks.
+    clock = at(60);
+    expect(await service().reserve(ANA, request(1, MIB))).toMatchObject({ status: "upload" });
+    store.files.set(keyOf("ana", 1), MIB);
+    expect(await service().complete(ANA, modelId(1))).toMatchObject({ model: { id: modelId(1) } });
+    expect(await service().library(ANA)).toMatchObject({ usage: { models: 1, uploadsThisMonth: 2 } });
   });
 
   it("counts downloads against monthly budgets and hands out a single-use fallback ticket", async () => {
@@ -268,11 +340,11 @@ describe("model cloud service", () => {
     const budget = () => withLimits({ userDownloadBytesPerMonth: 250 * MIB });
     const first = await budget().download(ANA, modelId(1));
     expect(first).toMatchObject({
-      url: `https://storage.example.com/${keyOf("ana", 1)}?until=${START.getTime() + 15 * MINUTE}`,
+      url: `https://storage.example.com/${keyOf("ana", 1)}?until=${at(2).getTime()}`,
       size: 100 * MIB,
       name: "Model 1.vrm",
       format: "vrm",
-      expiresAt: new Date(START.getTime() + 15 * MINUTE).toISOString(),
+      expiresAt: at(2).toISOString(),
     });
     expect(first.fallbackUrl).toMatch(new RegExp(`^/api/models/${modelId(1)}/content\\?ticket=[A-Za-z0-9_-]{32}$`));
     const second = await budget().download(ANA, modelId(1));
@@ -292,8 +364,12 @@ describe("model cloud service", () => {
     );
 
     const third = await service().download(ANA, modelId(1));
-    clock = new Date(START.getTime() + 16 * MINUTE);
+    clock = at(16);
     expect((await rejection(service().openFallback(ANA, modelId(1), ticketOf(third)))).code).toBe("NOT_FOUND");
+    // The direct URL lives two minutes, the ticket fifteen.
+    const fourth = await service().download(ANA, modelId(1));
+    clock = at(30);
+    expect(await service().openFallback(ANA, modelId(1), ticketOf(fourth))).toMatchObject({ size: 100 * MIB });
 
     const site = await rejection(withLimits({ siteDownloadBytesPerMonth: 350 * MIB }).download(ANA, modelId(1)));
     expect(site).toMatchObject({ code: "MODEL_DOWNLOAD_QUOTA_REACHED", details: { scope: "site" } });
@@ -319,18 +395,100 @@ describe("model cloud service", () => {
     expect(await service().reserve(BEN, request(1))).toMatchObject({ status: "upload" });
   });
 
-  it("deletes the file and the row; deleting again is fine", async () => {
+  it("deletes the file and the row once the model's upload instruction can't store a file; deleting again is fine", async () => {
     await addReadyModel(ANA, 1);
+    clock = at(60);
     await service().remove(ANA, modelId(1));
     expect(await rows()).toEqual([]);
     expect(store.files.size).toBe(0);
     await service().remove(ANA, modelId(1));
     expect((await rejection(service().remove(ANA, "not-a-model"))).code).toBe("NOT_FOUND");
 
+    // Rows completed before they kept their expiry go at once too.
+    await addReadyModel(ANA, 3);
+    await testDb.db.update(userModel).set({ uploadExpiresAt: null }).where(eq(userModel.id, modelId(3)));
+    await service().remove(ANA, modelId(3));
+    expect(await rows()).toEqual([]);
+
     await addReadyModel(ANA, 2);
     const failing = { ...store.storage, remove: vi.fn(async () => Promise.reject(new ModelStorageUnavailableError())) };
     expect((await rejection(service({}, failing).remove(ANA, modelId(2)))).code).toBe("MODEL_STORAGE_UNAVAILABLE");
+    expect(await rows()).toMatchObject([{ id: modelId(2), status: "ready" }]);
+  });
+
+  it("keeps a deleted model hidden but counted while its upload instruction could still store a file", async () => {
+    await addReadyModel(ANA, 1, 64);
+    await service().download(ANA, modelId(1));
+    await service().remove(ANA, modelId(1));
+    expect(store.files.size).toBe(0);
+    expect(await rows()).toMatchObject([{ id: modelId(1), status: "deleted", downloadTicket: null }]);
+    expect(await service().library(ANA)).toMatchObject({ models: [], usage: { models: 1, bytes: 64 } });
+    for (const attempt of [service().download(ANA, modelId(1)), service().complete(ANA, modelId(1))]) {
+      expect((await rejection(attempt)).code).toBe("NOT_FOUND");
+    }
+    await service().remove(ANA, modelId(1));
     expect(await rows()).toHaveLength(1);
+
+    // A file its instruction stores after the delete is counted until the cleanup removes both.
+    store.files.set(keyOf("ana", 1), 64);
+    clock = at(61);
+    expect(await service().library(ANA)).toMatchObject({ usage: { models: 0, bytes: 0 } });
+    await service().reserve(BEN, request(2, MIB));
+    expect((await rows()).map((row) => row.userId)).toEqual(["ben"]);
+    expect(store.files.has(keyOf("ana", 1))).toBe(false);
+  });
+
+  it("saves a recently deleted model again as a new upload, in the place it still holds", async () => {
+    await service().reserve(ANA, request(1, 64));
+    await service().remove(ANA, modelId(1));
+    expect(await rows()).toMatchObject([{ status: "deleted" }]);
+    expect((await rejection(service().reserve(ANA, request(1, 32)))).code).toBe("MODEL_SIZE_CONFLICT");
+    expect((await rejection(withLimits({ userUploadsPerMonth: 1 }).reserve(ANA, request(1, 64)))).code).toBe(
+      "MODEL_UPLOAD_QUOTA_REACHED",
+    );
+    expect(await rows()).toMatchObject([{ status: "deleted" }]);
+
+    clock = at(10);
+    const again = await service().reserve(ANA, request(1, 64, { name: "Again.vrm" }));
+    expect(again).toMatchObject({ status: "upload", upload: { expiresAt: at(40).toISOString() } });
+    expect(await rows()).toMatchObject([
+      { status: "pending", name: "Again.vrm", completeChecks: 0, createdAt: at(10), uploadExpiresAt: at(40) },
+    ]);
+    expect(await service().library(ANA)).toMatchObject({ models: [], usage: { models: 1, bytes: 64, uploadsThisMonth: 2 } });
+    store.files.set(keyOf("ana", 1), 64);
+    expect(await service().complete(ANA, modelId(1))).toMatchObject({ model: { name: "Again.vrm", createdAt: at(10).toISOString() } });
+  });
+
+  // MCL-28 on the service: an instruction used after its reservation was deleted, refused or asked
+  // for again with another size never stores more than the account is charged for.
+  it("never stores bytes it doesn't count once a reservation is gone", async () => {
+    const storedBytes = () => [...store.files.values()].reduce((sum, size) => sum + size, 0);
+    const countedBytes = async () => {
+      const library = await service().library(ANA);
+      return library.enabled ? library.usage.bytes : 0;
+    };
+    await service().reserve(ANA, request(1, 64));
+    await service().remove(ANA, modelId(1));
+    store.files.set(keyOf("ana", 1), 64);
+    expect(storedBytes()).toBeLessThanOrEqual(await countedBytes());
+
+    await service().reserve(ANA, request(2, 64));
+    store.files.set(keyOf("ana", 2), 1);
+    expect((await rejection(service().complete(ANA, modelId(2)))).code).toBe("MODEL_SIZE_MISMATCH");
+    store.files.set(keyOf("ana", 2), 64);
+    expect(storedBytes()).toBeLessThanOrEqual(await countedBytes());
+
+    await service().reserve(ANA, request(3, 64));
+    expect((await rejection(service().reserve(ANA, request(3, 1)))).code).toBe("MODEL_SIZE_CONFLICT");
+    store.files.set(keyOf("ana", 3), 64);
+    expect(storedBytes()).toBe(192);
+    expect(await countedBytes()).toBe(192);
+
+    // When no instruction can store a file any more, the lazy cleanup removes the rows and files.
+    clock = at(61);
+    await service().reserve(BEN, request(9, 1));
+    expect((await rows()).map((row) => row.userId)).toEqual(["ben"]);
+    expect([...store.files.keys()]).toEqual([]);
   });
 
   it("never passes the model count under concurrent reservations", async () => {

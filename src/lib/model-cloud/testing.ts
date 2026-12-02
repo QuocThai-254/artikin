@@ -21,6 +21,8 @@ export const ModelCloudTestOverridesSchema = z
     limits: z.partialRecord(z.enum(LIMIT_NAMES), LimitValueSchema).optional(),
     uploadUrlTtlSeconds: z.number().int().min(1).max(3600).optional(),
     downloadUrlTtlSeconds: z.number().int().min(1).max(3600).optional(),
+    /** Lifetime of a download's fallback ticket (default 15 min). */
+    downloadTicketTtlSeconds: z.number().int().min(1).max(3600).optional(),
     /** How long an expired upload instruction keeps holding its place (default 30 min). */
     pendingGraceSeconds: z.number().int().min(0).max(3600).optional(),
   })

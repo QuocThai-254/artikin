@@ -1,8 +1,8 @@
 import "server-only";
 
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
-import { createReadStream, createWriteStream } from "node:fs";
-import { mkdir, rename, rm, stat as statFile, writeFile } from "node:fs/promises";
+import { constants as fsConstants, createReadStream, createWriteStream } from "node:fs";
+import { copyFile, link, mkdir, rm, stat as statFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { Readable, Transform, type TransformCallback } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -62,6 +62,34 @@ function isMissingFile(error: unknown): boolean {
   return error instanceof Error && "code" in error && (error.code === "ENOENT" || error.code === "ENOTDIR");
 }
 
+function isExistingFile(error: unknown): boolean {
+  return error instanceof Error && "code" in error && error.code === "EEXIST";
+}
+
+function alreadyStored(): AppError {
+  return new AppError("CONFLICT", 409, "This model file is already stored.");
+}
+
+/**
+ * Puts a finished upload in place without ever replacing a stored file: a hard link fails if the
+ * name exists (atomic, also on Windows), so of two parallel uploads one wins and the other gets
+ * `409`. Volumes without hard links fall back to an exclusive copy.
+ */
+async function publish(partial: string, file: string): Promise<void> {
+  try {
+    await link(partial, file);
+    return;
+  } catch (error) {
+    if (isExistingFile(error)) throw alreadyStored();
+  }
+  try {
+    await copyFile(partial, file, fsConstants.COPYFILE_EXCL);
+  } catch (error) {
+    if (isExistingFile(error)) throw alreadyStored();
+    throw error;
+  }
+}
+
 export function createLocalModelStorage({ dir, secret, now = Date.now }: LocalModelStorageOptions): LocalModelStorage {
   const signingKey = createHmac("sha256", secret).update("artikin:model-storage:v1").digest();
 
@@ -117,7 +145,7 @@ export function createLocalModelStorage({ dir, secret, now = Date.now }: LocalMo
     const declared = Number(request.headers.get("content-length"));
     if (Number.isFinite(declared) && declared > max) throw tooLarge(max, declared);
     const file = fileOf(key);
-    if (await stat(key)) throw new AppError("CONFLICT", 409, "This model file is already stored.");
+    if (await stat(key)) throw alreadyStored();
     await mkdir(path.dirname(file), { recursive: true });
     const partial = `${file}.${randomBytes(6).toString("hex")}.part`;
     let received = 0;
@@ -135,10 +163,9 @@ export function createLocalModelStorage({ dir, secret, now = Date.now }: LocalMo
       } else {
         await writeFile(partial, new Uint8Array(0), { flag: "wx" });
       }
-      await rename(partial, file);
-    } catch (error) {
+      await publish(partial, file);
+    } finally {
       await rm(partial, { force: true });
-      throw error;
     }
     return Response.json({ pathname: key, size: received }, { status: 200, headers: NO_STORE });
   }

@@ -6,7 +6,9 @@ import { z } from "zod";
 
 import {
   MODEL_CLOUD_DEFAULT_LIMITS,
+  MODEL_DOWNLOAD_TICKET_TTL_SECONDS,
   MODEL_DOWNLOAD_URL_TTL_SECONDS,
+  MODEL_UPLOAD_GRACE_SECONDS,
   MODEL_UPLOAD_URL_TTL_SECONDS,
   type ModelCloudLimitSettings,
 } from "@/lib/model-cloud/contract";
@@ -36,13 +38,19 @@ export interface ModelCloudConfig {
   allowedEmails: ReadonlySet<string> | null;
   limits: ModelCloudLimitSettings;
   uploadUrlTtlMs: number;
+  /** Direct download URLs. */
   downloadUrlTtlMs: number;
-  /** How long an expired upload instruction keeps holding its place (a slow upload may still finish). */
+  /** A download's single-use fallback ticket. */
+  downloadTicketTtlMs: number;
+  /**
+   * How long an expired upload instruction keeps holding its place (a slow upload may still
+   * finish); deleted rows whose instruction could still be used count until then too.
+   */
   pendingGraceMs: number;
 }
 
 /** Grace period of a pending upload after its instruction expired. */
-export const DEFAULT_PENDING_GRACE_SECONDS = 30 * 60;
+export const DEFAULT_PENDING_GRACE_SECONDS = MODEL_UPLOAD_GRACE_SECONDS;
 
 const MIB = 1024 * 1024;
 
@@ -126,6 +134,7 @@ export function readModelCloudConfig(
     },
     uploadUrlTtlMs: MODEL_UPLOAD_URL_TTL_SECONDS * 1000,
     downloadUrlTtlMs: MODEL_DOWNLOAD_URL_TTL_SECONDS * 1000,
+    downloadTicketTtlMs: MODEL_DOWNLOAD_TICKET_TTL_SECONDS * 1000,
     pendingGraceMs: DEFAULT_PENDING_GRACE_SECONDS * 1000,
   };
 }
@@ -194,6 +203,8 @@ export function applyTestOverrides(
     uploadUrlTtlMs: overrides.uploadUrlTtlSeconds === undefined ? config.uploadUrlTtlMs : overrides.uploadUrlTtlSeconds * 1000,
     downloadUrlTtlMs:
       overrides.downloadUrlTtlSeconds === undefined ? config.downloadUrlTtlMs : overrides.downloadUrlTtlSeconds * 1000,
+    downloadTicketTtlMs:
+      overrides.downloadTicketTtlSeconds === undefined ? config.downloadTicketTtlMs : overrides.downloadTicketTtlSeconds * 1000,
     pendingGraceMs: overrides.pendingGraceSeconds === undefined ? config.pendingGraceMs : overrides.pendingGraceSeconds * 1000,
   };
 }

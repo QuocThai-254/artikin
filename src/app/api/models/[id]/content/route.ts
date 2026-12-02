@@ -5,8 +5,8 @@ import { getModelCloudService } from "@/server/model-cloud";
 /**
  * `GET /api/models/:id/content?ticket=…` — the download fallback: streams the stored file through
  * the site for browsers where the direct URL fails. The ticket comes from the latest
- * `GET /api/models/:id/download` (already counted), works once and expires with that URL. Streamed
- * responses aren't held to Vercel's 4.5 MB body limit.
+ * `GET /api/models/:id/download` (already counted), works once and expires 15 minutes after it
+ * (the direct URL after two). Streamed responses aren't held to Vercel's 4.5 MB body limit.
  */
 export const runtime = "nodejs";
 // A 200 MB file on a slow connection takes a while.

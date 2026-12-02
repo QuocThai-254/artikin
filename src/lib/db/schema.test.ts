@@ -8,7 +8,7 @@ import { getBodyPreset } from "@/lib/mannequin/presets/body";
 import { createDefaultScene, SCENE_VERSION } from "@/lib/scene";
 
 import { createDatabaseFromEnv } from "./client";
-import { figurePreset, user, workspace } from "./schema";
+import { figurePreset, user, userModel, workspace } from "./schema";
 import { createTestDb, type TestDatabase } from "./test-utils";
 
 async function insertUser(testDb: TestDatabase, id = "user_1") {
@@ -89,6 +89,30 @@ describe("database schema (in-memory PGlite)", () => {
         .insert(workspace)
         .values({ userId, name: "   ", scene: createDefaultScene(), sceneVersion: SCENE_VERSION }),
     ).rejects.toThrow();
+  });
+
+  it("keeps user_model statuses known and gives every row that isn't ready an expiry", async () => {
+    const userId = await insertUser(testDb);
+    const row = (n: number, values: Partial<typeof userModel.$inferInsert>) => ({
+      userId,
+      id: n.toString(16).padStart(64, "0"),
+      name: "Hero.vrm",
+      format: "vrm" as const,
+      sizeBytes: 8,
+      storageKey: `models/${userId}/${n.toString(16).padStart(64, "0")}.glb`,
+      status: "pending" as const,
+      uploadExpiresAt: new Date("2026-12-02T10:30:00.000Z"),
+      ...values,
+    });
+    await testDb.db.insert(userModel).values([row(1, {}), row(2, { status: "deleted" }), row(3, { status: "ready", uploadExpiresAt: null })]);
+    expect((await testDb.db.select().from(userModel)).map((model) => model.completeChecks)).toEqual([0, 0, 0]);
+    for (const invalid of [
+      row(4, { status: "gone" as unknown as "deleted" }),
+      row(5, { status: "deleted", uploadExpiresAt: null }),
+      row(6, { uploadExpiresAt: null }),
+    ]) {
+      await expect(testDb.db.insert(userModel).values(invalid)).rejects.toThrow();
+    }
   });
 
   it("keeps updated_at at millisecond precision so it works as a concurrency token", async () => {

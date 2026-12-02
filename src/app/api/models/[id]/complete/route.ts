@@ -4,7 +4,8 @@ import { getModelCloudService } from "@/server/model-cloud";
 
 /**
  * `POST /api/models/:id/complete` (body `{}`) — checks the uploaded file's size and marks the model
- * ready: `200`, `409 MODEL_UPLOAD_INCOMPLETE` (not there yet) or `422 MODEL_SIZE_MISMATCH` (removed).
+ * ready: `200`, `409 MODEL_UPLOAD_INCOMPLETE` (not there yet), `422 MODEL_SIZE_MISMATCH` (removed)
+ * or `429 MODEL_COMPLETE_LIMIT_REACHED` (checked too often for one reservation).
  */
 export const runtime = "nodejs";
 export const maxDuration = 10;

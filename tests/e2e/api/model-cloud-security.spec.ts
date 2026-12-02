@@ -25,7 +25,7 @@ import { PROJECT_ROOT } from "../helpers/project-files";
  * two accounts, another account's fallback ticket, parallel requests at every limit, the single-use
  * ticket under parallel fetches, other sites starting a download or a preflight, attacker-chosen
  * bytes served from the site's origin, error bodies and (opt-in, `E2E_SERVER_LOG`) the server log,
- * upload links that outlive their reservation (known issue MC-1), tampered links and a chunked
+ * upload links that outlive their reservation (MC-1), tampered links and a chunked
  * upload past its cap. Runs on the local storage adapter (`MODEL_STORAGE=local`), on localhost.
  */
 
@@ -373,11 +373,10 @@ test.describe("Model cloud library — security and concurrency", () => {
   test("MCL-28 an upload link stores nothing uncounted once its reservation is gone @p1", async ({
     signedInApi,
   }) => {
-    test.fail(
-      true,
-      "Known issue MC-1 (S6 QA, 2026-12-02; S3 to fix): an upload link keeps working after its reservation is deleted, refused (422) or replaced by a smaller one, and the bytes it stores aren't counted. Remove this line with the fix.",
+    test.skip(
+      RUNTIME.external && !process.env.MODEL_STORAGE_DIR,
+      "Reads the local adapter's folder: the server Playwright started, or an external server's MODEL_STORAGE_DIR",
     );
-    test.skip(RUNTIME.external, "Reads the local adapter's folder of the server Playwright started");
     const a = new Library(signedInApi.api);
     const session = await signedInApi.api.getSession();
     const folder = path.join(
@@ -405,7 +404,7 @@ test.describe("Model cloud library — security and concurrency", () => {
     statuses.push(`PUT after DELETE ${(await a.put(first.upload.url, Buffer.alloc(64, 1), first.upload.headers)).status()}`);
     await check("PUT after DELETE");
 
-    // 2. A size mismatch removes the row and the file; then the link is used again.
+    // 2. A size mismatch removes the file (the reservation keeps its place); then the link is used again.
     const refused = request(64);
     const second = await a.reserveUpload(refused);
     expect((await a.put(second.upload.url, Buffer.alloc(1), second.upload.headers)).status()).toBe(200);
@@ -413,10 +412,10 @@ test.describe("Model cloud library — security and concurrency", () => {
     statuses.push(`PUT after 422 ${(await a.put(second.upload.url, Buffer.alloc(64, 2), second.upload.headers)).status()}`);
     await check("PUT after a size mismatch");
 
-    // 3. The same id reserved again at 1 byte; the first, larger link is still used.
+    // 3. The same id asked for again at 1 byte is refused; the first, larger link is still used.
     const replaced = request(64);
     const large = await a.reserveUpload(replaced);
-    await a.reserveUpload({ ...replaced, size: 1 });
+    await expectApiError(await a.reserve({ ...replaced, size: 1 }), 409, "MODEL_SIZE_CONFLICT");
     statuses.push(`PUT to the replaced link ${(await a.put(large.upload.url, Buffer.alloc(64, 3), large.upload.headers)).status()}`);
     await check("PUT to a replaced reservation's link");
     test.info().annotations.push({ type: "info", description: statuses.join(", ") });

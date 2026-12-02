@@ -33,8 +33,28 @@ export const MODEL_CLOUD_MAX_REQUEST_BYTES = 4 * 1024;
 /** Lifetime of an upload instruction (`POST /api/models`). */
 export const MODEL_UPLOAD_URL_TTL_SECONDS = 30 * 60;
 
-/** Lifetime of a download URL and its fallback ticket (`GET /api/models/:id/download`). */
-export const MODEL_DOWNLOAD_URL_TTL_SECONDS = 15 * 60;
+/**
+ * How long a reservation keeps its place after its last upload instruction expired: an upload
+ * started in time may still be arriving. Until then the row counts toward the account's models and
+ * bytes — also after a delete — because the instruction can still store a file.
+ */
+export const MODEL_UPLOAD_GRACE_SECONDS = 30 * 60;
+
+/**
+ * Lifetime of a direct download URL (`GET /api/models/:id/download` → `url`). Short because it can
+ * be fetched again until it expires while the budget counts it once; fetch it at once (an expired
+ * URL doesn't cut a download already running).
+ */
+export const MODEL_DOWNLOAD_URL_TTL_SECONDS = 2 * 60;
+
+/** Lifetime of the single-use fallback ticket of a download (`fallbackUrl`). */
+export const MODEL_DOWNLOAD_TICKET_TTL_SECONDS = 15 * 60;
+
+/**
+ * Completes per reservation: each one checks the stored file with the storage service. More →
+ * `429 MODEL_COMPLETE_LIMIT_REACHED` until the reservation has expired.
+ */
+export const MODEL_COMPLETE_CHECK_LIMIT = 10;
 
 /**
  * Default limits; the server reads its own from environment variables (ARCHITECTURE §16.1), where
@@ -125,8 +145,9 @@ export const TransferInstructionSchema = z.object({
 export type TransferInstruction = z.infer<typeof TransferInstructionSchema>;
 
 /**
- * The account's usage: `models` and `bytes` include uploads in progress (they hold their place
- * until their upload instruction expires); the monthly counters reset at `resetsAt` (UTC).
+ * The account's usage: `models` and `bytes` include uploads in progress and models deleted while
+ * their upload instruction could still be used (both hold their place until that instruction
+ * expired plus `MODEL_UPLOAD_GRACE_SECONDS`); the monthly counters reset at `resetsAt` (UTC).
  */
 export const ModelCloudUsageSchema = z.object({
   models: z.number().int().nonnegative(),
@@ -171,11 +192,13 @@ export type ModelLibraryResponse = z.infer<typeof ModelLibraryResponseSchema>;
  * `POST /api/models` → `200 { status: "ready", model }` when the library already has the model
  * (idempotent), else `201 { status: "upload", upload }`: one `PUT` of the whole file, then
  * `POST /api/models/:id/complete`. Asking again while an upload is in progress renews its
- * instruction without counting another upload.
+ * instruction without counting another upload; asking with another `size` while a reservation of
+ * the same id holds its place → `409 MODEL_SIZE_CONFLICT`.
  *
  * If the `PUT` fails, call complete anyway: `200` → the file was already stored; `409
  * MODEL_UPLOAD_INCOMPLETE` → retry the `PUT` until `expiresAt`, then ask again; `422
- * MODEL_SIZE_MISMATCH` → the stored bytes were wrong and are gone, ask again.
+ * MODEL_SIZE_MISMATCH` → the stored bytes were wrong and are gone, ask again (not counted again);
+ * `429 MODEL_COMPLETE_LIMIT_REACHED` → stop until `details.resetsAt`.
  */
 export const ReserveModelResponseSchema = z.discriminatedUnion("status", [
   z.object({ status: z.literal("ready"), model: CloudModelSchema }),
@@ -194,10 +217,10 @@ export type CompleteModelResponse = z.infer<typeof CompleteModelResponseSchema>;
 
 /**
  * `GET /api/models/:id/download` → 200; counts `size` against this month's download budgets.
- * `url` is a direct `GET` (no headers needed) valid until `expiresAt`. `fallbackUrl` streams the
- * same bytes through the site (same origin, signed-in) for browsers where the direct `GET` fails;
- * it works once, until `expiresAt`, and is not counted again. Verify the SHA-256 of the bytes
- * against the id before using them.
+ * `url` is a direct `GET` (no headers needed) valid until `expiresAt` — two minutes, so fetch it at
+ * once. `fallbackUrl` streams the same bytes through the site (same origin, signed-in) for browsers
+ * where the direct `GET` fails; it works once, for `MODEL_DOWNLOAD_TICKET_TTL_SECONDS`, and is not
+ * counted again. Verify the SHA-256 of the bytes against the id before using them.
  */
 export const ModelDownloadResponseSchema = z.object({
   url: TransferUrlSchema,
@@ -234,6 +257,10 @@ export const MODEL_CLOUD_ERROR_CODES = [
   "MODEL_UPLOAD_INCOMPLETE",
   /** 422 — the stored file's size differs from the declared one; it was removed. */
   "MODEL_SIZE_MISMATCH",
+  /** 409 — a reservation of this model with another size holds its place; `details: ModelSizeConflictDetails`. */
+  "MODEL_SIZE_CONFLICT",
+  /** 429 — complete was called too often for one reservation; `details: ModelCompleteLimitDetails`. */
+  "MODEL_COMPLETE_LIMIT_REACHED",
 ] as const;
 
 export type ModelCloudErrorCode = (typeof MODEL_CLOUD_ERROR_CODES)[number];
@@ -258,9 +285,30 @@ export interface ModelSizeMismatchDetails {
   actual: number;
 }
 
+/** `409 MODEL_SIZE_CONFLICT` details. */
+export interface ModelSizeConflictDetails {
+  /** Size of the reservation that holds its place. */
+  expected: number;
+  /** The size asked for. */
+  actual: number;
+  /** When that reservation stops holding its place. */
+  resetsAt: string;
+}
+
+/** `429 MODEL_COMPLETE_LIMIT_REACHED` details. */
+export interface ModelCompleteLimitDetails {
+  limit: number;
+  /** When the reservation has expired and the model can be saved again. */
+  resetsAt: string;
+}
+
 export const MODELS_API_PATH = "/api/models";
 
-/** `DELETE` (idempotent, 204). */
+/**
+ * `DELETE` (idempotent, 204). A model deleted while its upload instruction could still be used
+ * leaves the list at once but keeps counting until that instruction expired plus
+ * `MODEL_UPLOAD_GRACE_SECONDS`; then its file is removed for good.
+ */
 export function modelApiPath(id: string): string {
   return `${MODELS_API_PATH}/${encodeURIComponent(id)}`;
 }

@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { readFile, rm } from "node:fs/promises";
+import { link, readdir, readFile, rm } from "node:fs/promises";
 import path from "node:path";
 
 import { afterAll, describe, expect, it, vi } from "vitest";
@@ -8,6 +8,11 @@ import { createLocalModelStorage } from "./local-storage";
 
 // `local-storage` uses the HTTP helpers, which import the session module; no session is involved.
 vi.mock("@/lib/auth/session", () => ({ getRouteSession: vi.fn() }));
+// Lets a test take hard links away (some volumes have none).
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs/promises")>();
+  return { ...actual, link: vi.fn(actual.link) };
+});
 
 const DIR = path.join(".data", `vitest-model-blobs-${process.pid}-${randomBytes(4).toString("hex")}`);
 const ORIGIN = "http://localhost:3003";
@@ -106,5 +111,51 @@ describe("local model storage", () => {
     expect((await put(upload.url, new Uint8Array(3))).status).toBe(200);
     expect(await storage.stat(KEY)).toEqual({ size: 3 });
     await storage.remove([KEY]);
+  });
+
+  it("keeps the first of two parallel uploads and refuses the other with 409", async () => {
+    const key = `models/ana/${"ef".repeat(32)}.glb`;
+    const folder = path.join(DIR, "models", "ana");
+    const partials = async () => (await readdir(folder)).filter((name) => name.endsWith(".part"));
+    const upload = await storage.createUpload(key, 4, new Date(NOW + 60_000));
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    // Two halves with a pause between them, so both uploads are past the "already stored?" check.
+    const held = (byte: number) => {
+      let sent = 0;
+      return new ReadableStream<Uint8Array>({
+        async pull(controller) {
+          if (sent === 1) await gate;
+          if (sent === 2) {
+            controller.close();
+            return;
+          }
+          sent += 1;
+          controller.enqueue(new Uint8Array(2).fill(byte));
+        },
+      });
+    };
+    const uploads = [put(upload.url, held(1)), put(upload.url, held(2))];
+    await vi.waitFor(async () => expect(await partials()).toHaveLength(2));
+    release();
+    const responses = await Promise.all(uploads);
+    expect(responses.map((response) => response.status).sort()).toEqual([200, 409]);
+    const refused = responses.find((response) => response.status === 409);
+    expect(refused && (await errorCode(refused))).toBe("CONFLICT");
+    expect([Buffer.alloc(4, 1), Buffer.alloc(4, 2)]).toContainEqual(await readFile(path.join(DIR, ...key.split("/"))));
+    expect(await partials()).toEqual([]);
+    await storage.remove([key]);
+  });
+
+  it("falls back to an exclusive copy where hard links aren't available", async () => {
+    const key = `models/ana/${"ab".repeat(32)}.glb`;
+    const upload = await storage.createUpload(key, 3, new Date(NOW + 60_000));
+    vi.mocked(link).mockRejectedValueOnce(Object.assign(new Error("operation not permitted"), { code: "EPERM" }));
+    expect((await put(upload.url, new Uint8Array([4, 5, 6]))).status).toBe(200);
+    expect(await readFile(path.join(DIR, ...key.split("/")))).toEqual(Buffer.from([4, 5, 6]));
+    expect((await readdir(path.join(DIR, "models", "ana"))).filter((name) => name.endsWith(".part"))).toEqual([]);
+    await storage.remove([key]);
   });
 });

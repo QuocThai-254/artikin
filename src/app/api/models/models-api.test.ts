@@ -167,7 +167,11 @@ describe("/api/models route handlers", () => {
     expect((await api.content(ID, link.fallbackUrl)).status).toBe(404);
 
     expect((await api.remove(ID)).status).toBe(204);
-    expect(await json(await api.library())).toMatchObject({ models: [], usage: { models: 0, uploadsThisMonth: 1, downloadBytesThisMonth: 6 } });
+    // Its upload instruction could still store a file, so the deleted model keeps counting for now.
+    expect(await json(await api.library())).toMatchObject({
+      models: [],
+      usage: { models: 1, bytes: BYTES.byteLength, uploadsThisMonth: 1, downloadBytesThisMonth: 6 },
+    });
     expect((await localStorageRoute.GET(request("GET", link.url))).status).toBe(404);
     expect((await api.remove(ID)).status).toBe(204);
   });

@@ -1,5 +1,11 @@
 import type { ApiErrorCode } from "@/features/workspaces/contract";
-import type { ModelLimitDetails, ModelQuotaDetails, ModelSizeMismatchDetails } from "@/lib/model-cloud/contract";
+import type {
+  ModelCompleteLimitDetails,
+  ModelLimitDetails,
+  ModelQuotaDetails,
+  ModelSizeConflictDetails,
+  ModelSizeMismatchDetails,
+} from "@/lib/model-cloud/contract";
 
 /**
  * Expected (client-caused) errors of the server layer. Route handlers turn them into
@@ -225,17 +231,29 @@ export function formatResetDate(iso: string): string {
   return `${MONTH_NAMES[date.getUTCMonth()]} ${date.getUTCDate()}, ${date.getUTCFullYear()}`;
 }
 
+/** "about a minute", "about 25 minutes" — waits of up to an hour or so, rounded up. */
+export function formatWait(ms: number): string {
+  const minutes = Math.max(1, Math.ceil(ms / 60_000));
+  return minutes === 1 ? "about a minute" : `about ${minutes} minutes`;
+}
+
 const STAYS_ON_DEVICE = "The model still works on this device.";
 
-/** The account's model count or bytes (uploads in progress included). */
+/**
+ * The account's model count or bytes (uploads in progress included). `deletedCountsForMs`: the
+ * account deleted a model recently that still counts — that long — because its upload
+ * instruction could still be used.
+ */
 export class ModelLimitError extends AppError {
-  constructor(details: ModelLimitDetails) {
+  constructor(details: ModelLimitDetails, deletedCountsForMs?: number) {
+    const deleted =
+      deletedCountsForMs === undefined ? "" : ` A model you deleted recently still counts for ${formatWait(deletedCountsForMs)}.`;
     const message =
       details.limit === 0
         ? `Saving models to your account is switched off on this site. ${STAYS_ON_DEVICE}`
         : details.kind === "count"
-          ? `Your account already keeps ${details.limit} models, the limit. Delete one in Saved models to keep this one too. ${STAYS_ON_DEVICE}`
-          : `Your account can keep ${formatStorageSize(details.limit)} of models: ${formatStorageSize(details.used)} are used and this one needs ${formatStorageSize(details.size)}. Delete a model in Saved models to make room. ${STAYS_ON_DEVICE}`;
+          ? `Your account already keeps ${details.limit} models, the limit. Delete one in Saved models to keep this one too.${deleted} ${STAYS_ON_DEVICE}`
+          : `Your account can keep ${formatStorageSize(details.limit)} of models: ${formatStorageSize(details.used)} are used and this one needs ${formatStorageSize(details.size)}. Delete a model in Saved models to make room.${deleted} ${STAYS_ON_DEVICE}`;
     super("MODEL_LIMIT_REACHED", 409, message, details);
   }
 }
@@ -327,6 +345,32 @@ export class ModelSizeMismatchError extends AppError {
       "MODEL_SIZE_MISMATCH",
       422,
       "The uploaded file doesn't match the model, so it was removed. Save the model to your account again.",
+      { ...details },
+    );
+  }
+}
+
+/** A reservation of the same model with another size still holds its place. */
+export class ModelSizeConflictError extends AppError {
+  constructor(details: ModelSizeConflictDetails, now: Date) {
+    const wait = formatWait(Date.parse(details.resetsAt) - now.getTime());
+    super(
+      "MODEL_SIZE_CONFLICT",
+      409,
+      `This model is already being saved to your account as a file of another size. Try again in ${wait}. ${STAYS_ON_DEVICE}`,
+      { ...details },
+    );
+  }
+}
+
+/** Complete was called too often for one reservation (each call checks the storage). */
+export class ModelCompleteLimitError extends AppError {
+  constructor(details: ModelCompleteLimitDetails, now: Date) {
+    const wait = formatWait(Date.parse(details.resetsAt) - now.getTime());
+    super(
+      "MODEL_COMPLETE_LIMIT_REACHED",
+      429,
+      `Saving this model to your account was tried too many times. Try again in ${wait}. ${STAYS_ON_DEVICE}`,
       { ...details },
     );
   }

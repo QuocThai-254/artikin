@@ -114,10 +114,14 @@ const MODEL_NAME_COLUMN_LENGTH = 80;
 /**
  * A model file in a user's private model library (ADR-073, ARCHITECTURE §5, §9.11), keyed by the
  * user and the file's SHA-256 (`id`). The bytes live in object storage at `storage_key`
- * (`models/<user id>/<id>.glb`, derived on the server only, never from client input). A `pending`
- * row holds its place in the quotas while its upload instruction is valid (`upload_expires_at`
- * plus a grace period) and is cleaned up lazily afterwards; a `ready` row can be downloaded.
- * `download_ticket` is the single-use ticket of the latest download's fallback stream.
+ * (`models/<user id>/<id>.glb`, derived on the server only, never from client input).
+ * `upload_expires_at` is the expiry of the latest upload instruction (kept on `ready` rows). A
+ * `pending` row holds its place in the quotas until then plus a grace period and is cleaned up
+ * lazily afterwards; a `ready` row can be downloaded; a `deleted` row is a model deleted while its
+ * instruction could still store a file: hidden, it keeps counting until the same moment, and the
+ * lazy cleanup then removes it and that file. `complete_checks` counts completes (storage checks)
+ * of the current reservation. `download_ticket` is the single-use ticket of the latest download's
+ * fallback stream.
  */
 export const userModel = pgTable(
   "user_model",
@@ -130,8 +134,9 @@ export const userModel = pgTable(
     format: text("format").$type<"vrm" | "glb">().notNull(),
     sizeBytes: bigint("size_bytes", { mode: "number" }).notNull(),
     storageKey: text("storage_key").notNull(),
-    status: text("status").$type<"pending" | "ready">().notNull(),
+    status: text("status").$type<"pending" | "ready" | "deleted">().notNull(),
     uploadExpiresAt: timestamp("upload_expires_at", { withTimezone: true, precision: 3 }),
+    completeChecks: integer("complete_checks").notNull().default(0),
     downloadTicket: text("download_ticket"),
     downloadTicketExpiresAt: timestamp("download_ticket_expires_at", { withTimezone: true, precision: 3 }),
     createdAt: timestamp("created_at", { withTimezone: true, precision: 3 }).notNull().defaultNow(),
@@ -142,7 +147,9 @@ export const userModel = pgTable(
     index("user_model_status_expiry_idx").on(table.status, table.uploadExpiresAt),
     check("user_model_id_sha256", sql`${table.id} ~ '^[0-9a-f]{64}$'`),
     check("user_model_format_valid", sql`${table.format} in ('vrm', 'glb')`),
-    check("user_model_status_valid", sql`${table.status} in ('pending', 'ready')`),
+    check("user_model_status_valid", sql`${table.status} in ('pending', 'ready', 'deleted')`),
+    // Pending and deleted rows always expire, so the lazy cleanup always removes them.
+    check("user_model_expiry_present", sql`${table.status} = 'ready' or ${table.uploadExpiresAt} is not null`),
     check("user_model_size_positive", sql`${table.sizeBytes} > 0`),
     check("user_model_name_not_blank", sql`char_length(btrim(${table.name})) > 0`),
   ],

@@ -38,7 +38,12 @@ describe("model cloud configuration", () => {
     expect(defaults.limits).toEqual(MODEL_CLOUD_DEFAULT_LIMITS);
     expect(defaults.allowedEmails).toBeNull();
     expect(defaults.localDir).toBe(path.resolve("/srv/app", ".data", "model-blobs"));
-    expect(defaults).toMatchObject({ uploadUrlTtlMs: 30 * 60_000, downloadUrlTtlMs: 15 * 60_000, pendingGraceMs: 30 * 60_000 });
+    expect(defaults).toMatchObject({
+      uploadUrlTtlMs: 30 * 60_000,
+      downloadUrlTtlMs: 2 * 60_000,
+      downloadTicketTtlMs: 15 * 60_000,
+      pendingGraceMs: 30 * 60_000,
+    });
 
     const custom = readModelCloudConfig(
       {
@@ -83,12 +88,19 @@ describe("model cloud configuration", () => {
         allowedEmails: ["a@example.com"],
         limits: { siteBytes: 0 },
         uploadUrlTtlSeconds: 2,
+        downloadTicketTtlSeconds: 3,
         pendingGraceSeconds: 0,
       }),
     });
     expect(applyTestOverrides(base, headers, false)).toBe(base);
     const overridden = applyTestOverrides(base, headers, true);
-    expect(overridden).toMatchObject({ storage: "local", uploadUrlTtlMs: 2000, pendingGraceMs: 0, downloadUrlTtlMs: base.downloadUrlTtlMs });
+    expect(overridden).toMatchObject({
+      storage: "local",
+      uploadUrlTtlMs: 2000,
+      downloadTicketTtlMs: 3000,
+      pendingGraceMs: 0,
+      downloadUrlTtlMs: base.downloadUrlTtlMs,
+    });
     expect(overridden.limits).toEqual({ ...base.limits, siteBytes: 0 });
     expect([...(overridden.allowedEmails ?? [])]).toEqual(["a@example.com"]);
     expect(applyTestOverrides(base, new Headers({ [MODEL_CLOUD_TEST_HEADER]: '{"storage":"off"}' }), true).storage).toBeNull();
