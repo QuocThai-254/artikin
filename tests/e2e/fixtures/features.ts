@@ -72,7 +72,7 @@ export const FEATURES = {
     task: "Model cloud library API: /api/models, local storage adapter, quotas (S3, ADR-073)",
   },
   modelCloud: {
-    built: false,
+    built: true,
     task: "Model cloud library in the editor: upload on import, download on other devices (S8, ADR-073)",
   },
 } as const satisfies Record<string, { built: boolean; task: string }>;
