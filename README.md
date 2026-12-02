@@ -267,16 +267,17 @@ be checked yet; look for the bold terms (or type them into the dashboard's *Find
    separated, e.g. only your own). Register those accounts first — emails aren't verified. Other
    limits: the `MODEL_CLOUD_*` variables in [ARCHITECTURE §16.1](docs/ARCHITECTURE.md).
 4. **Redeploy.**
-5. **Live check — the first real upload:** the browser uploads directly to the store, and whether
-   the store accepts that cross-origin `PUT` can only be checked with the real store. Sign in on the
-   deployed site, import a small model with *Keep a private copy in my account* ticked, wait until the
-   figure panel says the copy is in your account, then open the same workspace in another browser:
-   the model should download and appear. If the upload fails, the import still works on that device
-   and the editor says the upload failed; open the browser's developer tools → *Network*, find the
-   failed `PUT` and note its error (e.g. a CORS message) for a fix. Until then, set `MODEL_STORAGE=off`
-   and redeploy to hide the feature. If every request answers "Artikin's model storage isn't
-   responding", check that the project's **OIDC federation** is on (search *OIDC* in the project
-   settings) or connect the store with a read-write token.
+5. **Live check — the first real upload:** the browser uploads directly to the store. The CORS
+   preflight for that cross-origin `PUT` was verified on 2026-12-02 (the Blob API allows any origin,
+   the `PUT` method and every upload header Artikin sends); the signed upload itself is checked by the
+   first real upload. Sign in on the deployed site, import a small model with *Keep a private copy in
+   my account* ticked, wait until the figure panel says the copy is in your account, then open the
+   same workspace in another browser: the model should download and appear. If the upload fails, the
+   import still works on that device and the editor says the upload failed; open the browser's
+   developer tools → *Network*, find the failed `PUT` and note its status and response for a fix.
+   Until then, set `MODEL_STORAGE=off` and redeploy to hide the feature. If every request answers
+   "Artikin's model storage isn't responding", check that the project's **OIDC federation** is on
+   (search *OIDC* in the project settings) or connect the store with a read-write token.
 
 | Limit (environment variable) | Default | When it is reached |
 |---|---|---|
