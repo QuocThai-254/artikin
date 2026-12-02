@@ -75,6 +75,10 @@ export const FEATURES = {
     built: true,
     task: "Model cloud library in the editor: upload on import, download on other devices (S8, ADR-073)",
   },
+  staticModels: {
+    built: true,
+    task: "Static models: scene v2 props, import without a usable skeleton, place, turn, size, lock (S8, ADR-074)",
+  },
 } as const satisfies Record<string, { built: boolean; task: string }>;
 
 export type FeatureName = keyof typeof FEATURES;

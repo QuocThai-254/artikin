@@ -128,7 +128,9 @@ test.describe("Hosting cost — editing", () => {
     const durationMs = Date.now() - started;
     const sceneBudget = Math.ceil(durationMs / MAX_WAIT_MS) + 1;
     const thumbnailBudget = Math.ceil(durationMs / THUMBNAIL_MIN_GAP_MS) + 1;
-    const thumbnailBytes = thumbnails.map((patch) => decodeDataUrl(patchThumbnail(patch)).bytes.length);
+    const thumbnailBytes = thumbnails.map(
+      (patch) => decodeDataUrl(patchThumbnail(patch)).bytes.length,
+    );
     const gaps = thumbnails.slice(1).map((patch, index) => patch.at - (thumbnails[index]?.at ?? 0));
     const alone = thumbnails.filter((patch) => !saves.includes(patch)).length;
     testInfo.annotations.push({
@@ -170,9 +172,19 @@ const modelLibraryRequests = (requests: readonly string[]) =>
 
 function modelStatus(page: Page, id: string): Promise<string | null> {
   return page.evaluate((modelId) => {
-    const hook = (window as unknown as { __artikinModelImport?: { status(id: string): string | null } })
-      .__artikinModelImport;
+    const hook = (
+      window as unknown as { __artikinModelImport?: { status(id: string): string | null } }
+    ).__artikinModelImport;
     return hook ? hook.status(modelId) : null;
+  }, id);
+}
+
+function staticStatus(page: Page, id: string): Promise<string | null> {
+  return page.evaluate((modelId) => {
+    const hook = (
+      window as unknown as { __artikinModelImport?: { staticStatus(id: string): string | null } }
+    ).__artikinModelImport;
+    return hook ? hook.staticStatus(modelId) : null;
   }, id);
 }
 
@@ -220,7 +232,10 @@ test.describe("Hosting cost — the model library (ADR-073)", () => {
     });
     expect(put.status(), "PUT").toBe(200);
     await expectJson(
-      await api.raw("POST", `/api/models/${modelId}/complete`, { data: {}, headers: siteUnlimited }),
+      await api.raw("POST", `/api/models/${modelId}/complete`, {
+        data: {},
+        headers: siteUnlimited,
+      }),
       200,
     );
     const plain = await api.create();
@@ -273,7 +288,9 @@ test.describe("Hosting cost — the model library (ADR-073)", () => {
         JSON.stringify(sceneWith(unknownId)),
       ] as const);
       await new EditorPage(guestPage).openGuest();
-      await expect.poll(() => modelStatus(guestPage, unknownId), { timeout: 30_000 }).toBe("missing");
+      await expect
+        .poll(() => modelStatus(guestPage, unknownId), { timeout: 30_000 })
+        .toBe("missing");
       await guestPage.waitForTimeout(2_000);
     } finally {
       await guestContext.close();
@@ -287,17 +304,187 @@ test.describe("Hosting cost — the model library (ADR-073)", () => {
         .join(" · "),
     });
     expect(modelLibraryRequests(opened.plain), "a scene without an imported model").toEqual([]);
-    expect(modelLibraryRequests(opened.missing), "a model on no device and not in the account").toEqual([
-      "GET /api/models",
-    ]);
-    expect(modelLibraryRequests(opened.kept), "first visit on this device: the account's copy").toEqual([
-      "GET /api/model-storage",
-      "GET /api/models",
-      "GET /api/models/:model/download",
-    ]);
-    expect(modelLibraryRequests(opened.keptAgain), "next visit: the copy is on this device").toEqual([
-      "GET /api/models",
-    ]);
-    expect(guest.filter((request) => request.includes("/api/")), "guests").toEqual([]);
+    expect(
+      modelLibraryRequests(opened.missing),
+      "a model on no device and not in the account",
+    ).toEqual(["GET /api/models"]);
+    expect(
+      modelLibraryRequests(opened.kept),
+      "first visit on this device: the account's copy",
+    ).toEqual(["GET /api/model-storage", "GET /api/models", "GET /api/models/:model/download"]);
+    expect(
+      modelLibraryRequests(opened.keptAgain),
+      "next visit: the copy is on this device",
+    ).toEqual(["GET /api/models"]);
+    expect(
+      guest.filter((request) => request.includes("/api/")),
+      "guests",
+    ).toEqual([]);
+  });
+
+  test("COST-08 static models add no request beyond the model library's: one list per page, shared with figure models @p0", async ({
+    page,
+    browser,
+    signedInPage,
+    editor,
+  }, testInfo) => {
+    requireFeatures("staticModels");
+    test.setTimeout(180_000);
+    const { api } = signedInPage;
+    const statue = generateHumanoidFile({ flavor: "mixamo" }, { skeleton: false });
+    const file = Buffer.from(statue.bytes);
+    const keptId = createHash("sha256").update(file).digest("hex");
+    const unknownProp = "6f".repeat(32);
+    const unknownFigure = "5e".repeat(32);
+    const sceneWith = ({
+      props = [] as string[],
+      figure,
+    }: {
+      props?: string[];
+      figure?: string;
+    }) => {
+      const scene = makeScene();
+      const first = scene.mannequins[0];
+      if (figure && first)
+        first.model = { source: "local", id: figure, name: "Figure model.vrm", format: "vrm" };
+      return {
+        ...scene,
+        props: props.map((id, index) => ({
+          id: `prop_cost${index + 1}`,
+          name: `Statue ${index + 1}`,
+          model: { source: "local" as const, id, name: statue.fileName, format: "glb" as const },
+          size: [0.6, 1.7, 0.3] as [number, number, number],
+          transform: {
+            position: [1.2, 0, 0.6 + index] as [number, number, number],
+            rotation: [0, 0, 0] as [number, number, number],
+            scale: 1,
+          },
+          visible: true,
+          locked: false,
+        })),
+      };
+    };
+
+    // The account keeps the static model's file; this browser has never seen it.
+    const siteUnlimited = {
+      [MODEL_CLOUD_TEST_HEADER]: JSON.stringify({
+        limits: { siteBytes: 1e15, siteUploadsPerMonth: 1e9, siteDownloadBytesPerMonth: 1e15 },
+      }),
+    };
+    const reserved = await expectJson<{
+      upload: { method: string; url: string; headers: Record<string, string> };
+    }>(
+      await api.raw("POST", "/api/models", {
+        data: { id: keptId, name: statue.fileName, format: "glb", size: file.length },
+        headers: siteUnlimited,
+      }),
+      201,
+    );
+    const put = await api.raw(reserved.upload.method, reserved.upload.url, {
+      data: file,
+      headers: reserved.upload.headers,
+    });
+    expect(put.status(), "PUT").toBe(200);
+    await expectJson(
+      await api.raw("POST", `/api/models/${keptId}/complete`, { data: {}, headers: siteUnlimited }),
+      200,
+    );
+    const missing = await api.create({ scene: sceneWith({ props: [unknownProp] }) });
+    const kept = await api.create({ scene: sceneWith({ props: [keptId] }) });
+    const both = await api.create({
+      scene: sceneWith({ props: [unknownProp], figure: unknownFigure }),
+    });
+
+    const requests = recordServerRequests(page, {
+      [missing.id]: ":missing",
+      [kept.id]: ":kept",
+      [both.id]: ":both",
+      [keptId]: ":model",
+    });
+    const during = async (action: () => Promise<void>) => {
+      const from = requests.length;
+      await action();
+      await page.waitForTimeout(2_000);
+      return requests.slice(from);
+    };
+    const opened = {
+      missing: await during(async () => {
+        await editor.openWorkspace(missing.id);
+        await expect
+          .poll(() => staticStatus(page, unknownProp), { timeout: 30_000 })
+          .toBe("missing");
+      }),
+      kept: await during(async () => {
+        await editor.openWorkspace(kept.id);
+        await expect.poll(() => staticStatus(page, keptId), { timeout: 60_000 }).toBe("ready");
+      }),
+      keptAgain: await during(async () => {
+        await page.reload();
+        await editor.waitForReady();
+        await expect.poll(() => staticStatus(page, keptId), { timeout: 30_000 }).toBe("ready");
+      }),
+      figureAndStatic: await during(async () => {
+        await editor.openWorkspace(both.id);
+        await expect
+          .poll(() => staticStatus(page, unknownProp), { timeout: 30_000 })
+          .toBe("missing");
+        await expect
+          .poll(() => modelStatus(page, unknownFigure), { timeout: 30_000 })
+          .toBe("missing");
+      }),
+    };
+
+    // A guest's draft with a static model: no request at all.
+    const guestContext = await browser.newContext({
+      baseURL: RUNTIME.baseURL,
+      viewport: { width: 1280, height: 800 },
+    });
+    const guestNetwork = new NetworkGuard();
+    await guestNetwork.attach(guestContext);
+    let guest: string[];
+    try {
+      const guestPage = await guestContext.newPage();
+      guest = recordServerRequests(guestPage, { [unknownProp]: ":unknown" });
+      await guestPage.goto("/robots.txt");
+      await guestPage.evaluate(([key, value]) => window.localStorage.setItem(key, value), [
+        GUEST_DRAFT_KEY,
+        JSON.stringify(sceneWith({ props: [unknownProp] })),
+      ] as const);
+      await new EditorPage(guestPage).openGuest();
+      await expect
+        .poll(() => staticStatus(guestPage, unknownProp), { timeout: 30_000 })
+        .toBe("missing");
+      await guestPage.waitForTimeout(2_000);
+    } finally {
+      await guestContext.close();
+    }
+    expect(guestNetwork.blocked, "requests to hosts other than localhost (CMP-05)").toEqual([]);
+
+    testInfo.annotations.push({
+      type: "info",
+      description: Object.entries({ ...opened, guest })
+        .map(([name, list]) => `${name}: ${list.join(", ") || "none"}`)
+        .join(" · "),
+    });
+    expect(
+      modelLibraryRequests(opened.missing),
+      "a static model on no device and not in the account",
+    ).toEqual(["GET /api/models"]);
+    expect(
+      modelLibraryRequests(opened.kept),
+      "first visit on this device: the account's copy",
+    ).toEqual(["GET /api/model-storage", "GET /api/models", "GET /api/models/:model/download"]);
+    expect(
+      modelLibraryRequests(opened.keptAgain),
+      "next visit: the copy is on this device",
+    ).toEqual(["GET /api/models"]);
+    expect(
+      modelLibraryRequests(opened.figureAndStatic),
+      "a figure model and a static model: one list",
+    ).toEqual(["GET /api/models"]);
+    expect(
+      guest.filter((request) => request.includes("/api/")),
+      "guests",
+    ).toEqual([]);
   });
 });

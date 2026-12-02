@@ -5,8 +5,9 @@ Owner: S6 "QA & release". Test cases and harness: [TEST_PLAN.md](TEST_PLAN.md). 
 performance and accessibility reviews are recorded") and is updated until G5 is signed off.
 
 **Status: release run green on the frozen tree (2026-11-26 20:54–21:04) — every G5 check passed;
-G6 (model import, v1.1) is reported separately in §10, and the model cloud library's QA and security
-pass (ADR-073, 2026-12-02) in §11.** What remains is run by the owner after
+G6 (model import, v1.1) is reported separately in §10, the model cloud library's QA and security
+pass (ADR-073, 2026-12-02) in §11, and the final QA before the push — static models and scene v2
+(ADR-074), S3's fixes of MC-1…MC-5 — in §12.** What remains is run by the owner after
 deploying (§8); watch items are in §9.
 
 ## 1. How to reproduce
@@ -163,6 +164,7 @@ whose contrast axe could not decide (text over gradients).
 | PGlite in the production path | ✅ fixed (S1, ADR-050): app code loads PGlite only on demand (DEP-06: 284 source files, one loader `src/lib/db/client.ts`); a `VERCEL=1` build traces **0 PGlite files** into its 7 database functions — 2.6–3.3 MB each instead of 22.0–22.6 MB (DEP-07; negative control: the normal build fails with 187 files per function). The same build has no test hook (SEC-04, 59 client chunks). Final release run: 21 function traces, none with a PGlite file |
 | Cost budget COST-01…06 (all four free-hosting flags flipped) | ✅ COST-01: `/`, `/sign-in`, `/sign-up`, `/editor` prerendered, `/workspaces` dynamic · ✅ COST-02: an anonymous `/` visit makes no API call and gets no per-request response · ✅ COST-03: on the repeat dashboard visit 3 of 3 thumbnails come from the browser cache (versioned URLs, `immutable`) · ✅ COST-04: 60 s of orbit/zoom/pan → 0 PATCH, the view marked pending; Ctrl+S → exactly 1 PATCH with the new view; Ctrl+S with nothing pending → none · ✅ COST-06: a revoked session keeps working from the cookie cache (≤ 5 min, ADR-055), and with `DB_LOG_QUERIES=1` the database queries per request are list API 1, dashboard 1, repeat dashboard 1, signed-in `/sign-in` redirect 0, anonymous `/` and `/sign-in` 0 (sign-in 5) — ARCHITECTURE §6.5 confirmed · ✅ COST-05: 10 real-time minutes of editing (a change per second for 25 s, 5 s pause) → **19 PATCH** in total — 19 scene saves (budget ⌈t/30 s⌉+1 = 22), 4 thumbnails all inside scene saves (budget 7), largest 6.2 KB |
 | Model library (ADR-073; COST-06, COST-07 — 2026-12-02, §11) | ✅ a signed-in editor open adds one `GET /api/models` (one function, 2 database queries) only when a figure shows an imported model, also when the file is already on the device; the first visit on a new device adds the download link (one function) and the file's `GET` from the store (no function on Vercel); guests send no `/api/**` request |
+| Static models (ADR-074; COST-08 — 2026-12-02, §12) | ✅ no request of their own: a scene with a static model costs the same single `GET /api/models` per page as a figure model, and still one for both together; the first visit of a kept file adds its download link and the file's `GET`; guests send no `/api/**` request |
 
 ## 8. Owner-run checks (agents never deploy or use external services)
 
@@ -196,9 +198,10 @@ Step by step in the README, section "Checks after deploying (owner)":
 
 ## 9. Open items
 
-No open finding for G5. Open for the model cloud library (§11, S3): **MC-1** (medium — an upload link
-outlives its reservation; MCL-28 tracks it), **MC-2** (low — the allowlist trusts unverified e-mail
-addresses) and **MC-3** (low, cost — shorten the direct download link); MC-4 and MC-5 are notes.
+No open finding for G5. The model cloud library's MC-1…MC-5 (§11) are fixed and re-tested (§12).
+Open for static models (§12, S8): **ST-1** (low–medium — a guest tab still running the v1 bundle
+across the deploy can overwrite a v2 guest draft and drop its static models, while the docs say such
+writes are refused).
 Watch items for the owner:
 
 - PERF-09 on software rendering: the 4-figure orbit at 1920×1080 kept a long tail (p95 242 ms) while
@@ -274,13 +277,13 @@ storage `head`).
 **Security review** (S6, with an independent read-only review of the server and client code; the
 runtime checks above and in MCL-16…20, MCL-28, MCL-29 confirm or refute each point):
 
-| # | Severity | Finding | Evidence | Owner — suggested fix |
-|---|---|---|---|---|
-| MC-1 | Medium | **An upload link outlives its reservation.** After `DELETE`, a `422` size mismatch or a new reservation of the same id with a smaller size, the old link still stores up to its signed cap (200 MB). Those bytes are counted nowhere and never cleaned up, so the account and site storage caps can be bypassed (the site cap exists because past Hobby's 1 GB-month the store is blocked for 30 days); a user who deletes a model while a retried upload is in flight also keeps a file they believe deleted | MCL-28: all three `PUT`s answer 200 and the account's storage folder holds more bytes than it is counted for after each step. The local adapter mirrors the Blob presigned `PUT` (valid 30 min, no row check) | S3 — keep the reservation (hidden, still counted) until its link has expired and delete the file then; refuse a different size for an id whose reservation holds its place (`409`: one SHA-256 has one size); optionally shorter upload links. Then drop MCL-28's `test.fail` line |
-| MC-2 | Low | **The e-mail allowlist trusts unverified addresses.** E-mail/password sign-up never verifies, so anyone can register an allowlisted address that has no account yet and use the library (and lock the real person out) | `isAllowed` compares `session.user.email` only; sign-up signs in at once with `emailVerified: false` | S3 / owner — list only addresses that already have an account (document it), or allowlist user ids, or require `emailVerified` (OAuth accounts) |
-| MC-3 | Low (cost) | The documented gap "a presigned `GET` can be fetched more than once" is larger than stated: one counted 200 MB download can be fetched again for its whole 15 minutes — about 50 fetches use Hobby's 10 GB of monthly transfer | Review (needs a real Blob store) | S3 — a 60–120 s lifetime for the direct `GET` (the fallback covers slow starts); keep the allowlist on in production until MC-1 and MC-2 are fixed |
-| MC-4 | Info | Local adapter only (development, E2E): four parallel `PUT`s with one link → one `200` and three `500` (`EPERM` on the Windows rename) instead of `409`; the stored file stays intact and no temporary file remains | Probe on the normal build | S3 — answer `409` (e.g. an exclusive link or copy instead of the rename) |
-| MC-5 | Info | Every `POST …/complete` costs one storage `head`, without a rate limit | Review | S3 — optional per-account rate limit |
+| # | Severity | Finding | Evidence | Owner — suggested fix | Status (re-tested 2026-12-02, §12) |
+|---|---|---|---|---|---|
+| MC-1 | Medium | **An upload link outlives its reservation.** After `DELETE`, a `422` size mismatch or a new reservation of the same id with a smaller size, the old link still stores up to its signed cap (200 MB). Those bytes are counted nowhere and never cleaned up, so the account and site storage caps can be bypassed (the site cap exists because past Hobby's 1 GB-month the store is blocked for 30 days); a user who deletes a model while a retried upload is in flight also keeps a file they believe deleted | MCL-28: all three `PUT`s answer 200 and the account's storage folder holds more bytes than it is counted for after each step. The local adapter mirrors the Blob presigned `PUT` (valid 30 min, no row check) | S3 — keep the reservation (hidden, still counted) until its link has expired and delete the file then; refuse a different size for an id whose reservation holds its place (`409`: one SHA-256 has one size); optionally shorter upload links. Then drop MCL-28's `test.fail` line | ✅ Fixed (S3, 01919d9): a deleted or failed reservation stays hidden and counted until its link can't store a file (expiry + 30 min), and another size for a held id is `409 MODEL_SIZE_CONFLICT`. MCL-28 passes as a normal test, MCL-30 ✅, and the same holds on rows migrated from 0003 (STM-12) |
+| MC-2 | Low | **The e-mail allowlist trusts unverified addresses.** E-mail/password sign-up never verifies, so anyone can register an allowlisted address that has no account yet and use the library (and lock the real person out) | `isAllowed` compares `session.user.email` only; sign-up signs in at once with `emailVerified: false` | S3 / owner — list only addresses that already have an account (document it), or allowlist user ids, or require `emailVerified` (OAuth accounts) | ✅ Fixed in the docs (S3, f327f76): `MODEL_CLOUD_ALLOWED_EMAILS` lists only e-mails of accounts that already exist (README, ARCHITECTURE §13, §16.1, ADR-073); an account's e-mail can't be changed in Artikin |
+| MC-3 | Low (cost) | The documented gap "a presigned `GET` can be fetched more than once" is larger than stated: one counted 200 MB download can be fetched again for its whole 15 minutes — about 50 fetches use Hobby's 10 GB of monthly transfer | Review (needs a real Blob store) | S3 — a 60–120 s lifetime for the direct `GET` (the fallback covers slow starts); keep the allowlist on in production until MC-1 and MC-2 are fixed | ✅ Fixed (S3, 01919d9): the direct `GET` lives 2 minutes (`MODEL_DOWNLOAD_URL_TTL_SECONDS`), the fallback ticket 15 (MCL-10 ✅); checked in the code, the real Blob store stays the owner's live check |
+| MC-4 | Info | Local adapter only (development, E2E): four parallel `PUT`s with one link → one `200` and three `500` (`EPERM` on the Windows rename) instead of `409`; the stored file stays intact and no temporary file remains | Probe on the normal build | S3 — answer `409` (e.g. an exclusive link or copy instead of the rename) | ✅ Fixed (S3, 01919d9): exclusive publish in the local adapter; MCL-32 ✅ (one `200`, two `409`, never a `500`) |
+| MC-5 | Info | Every `POST …/complete` costs one storage `head`, without a rate limit | Review | S3 — optional per-account rate limit | ✅ Fixed (S3, 01919d9): at most 10 completes per reservation, then `429 MODEL_COMPLETE_LIMIT_REACHED`; MCL-31 ✅ |
 
 Verified sound: isolation — another account's id answers exactly like a missing one and never reads,
 counts, uses up or deletes anything of the owner (MCL-04, MCL-16); keys are `models/<session user
@@ -306,3 +309,110 @@ tokens are stored the same way. Hash it if the fallback URL is ever made usable 
 Not covered: concurrency on a real Postgres (reviewed only), the real Vercel Blob store (the owner's
 first real upload is the live check, ADR-073), and C1, bidirectional or zero-width characters in model
 names (accepted; shown only to their owner, as React text).
+
+## 12. Final QA before the push — static models and scene v2 (ADR-074, 2026-12-02)
+
+Scope: everything after the pushed 8c2d5ba — S8's static models (e41efcf: scene v2, the 1 → 2
+migration and the server guard "fix A"; 05c6a5c: newer scenes and drafts ask for a reload, "fix B";
+ce2c38d: loader and store; ea951ce: UI; 3113ea8: docs) and S3's fixes of MC-1…MC-5 (01919d9 with
+migration 0004; f327f76: docs). **Tested tree: snapshot 5f8cb3e** (`git archive`), outside the
+repository with its own copy of `node_modules`, with S6's new and changed specs copied in. The later
+b5d6061 changes only the architecture PDF and its sources, so the compliance project ran again with it
+(below). Same localhost-only setup as §11: no `.env.local`, a throwaway auth secret, the AI provider
+keys blank, the local mock provider with `E2E_AI_MOCK=1`, and the workbench network guard in every
+Node process (no outside connection logged).
+
+| Check | Result |
+|---|---|
+| `npm run verify` (`.next-s6`) | ✅ exit 0 — lockfile 973 / 973 public URLs, ESLint, TypeScript, Vitest 99 files / 1,163 tests (STM-05…09 included), normal build. A first attempt, in a shell set up for the mock E2E, failed 2 tests of `src/app/api/assistant/assistant-api.test.ts` ("never reaches a real provider in an E2E build…", "routes usage questions to the guide agent…") because they read the shell's `AI_*` variables; green without them. A test-isolation note for S5: clear or stub `AI_*` in that test |
+| `VERCEL=1` build (`.next-s6-vercel`) | ✅ DEP-06 / DEP-07 green in the full run; SEC-04 green on the normal build |
+| Full E2E on a fresh E2E build, every flag on (`staticModels` now registered as built), fresh database | ✅ **304 passed**, 7 skipped (opt-in: COST-05, COST-06 exact count, 4 × PERF-09; AST-16 needs a build without a provider), **0 failed, 0 flaky**, 11.1 min — compliance 40, api 83 + 1 opt-in, ui 40, editor 141 + 6 skipped |
+| S3's fixes | ✅ MCL-28 passes as a normal test (its `PUT`s still answer `200`, but the account's folder never holds more than it is counted for); MCL-30, MCL-31 and MCL-32 ✅. MC-1…MC-5 are marked fixed in §11 |
+| Static models: S8's STM-01…04, S6's new STM-10, STM-11 and COST-08 | ✅ STM-01…04 in the full run; the new cases 3 / 3, then 9 / 9 with `--repeat-each=3`, then 9 passed (COST-05 skipped, opt-in) together with the rest of their spec files |
+| Deploy simulation (STM-12) | ✅ every check but one: finding ST-1 below |
+| Compliance project on b5d6061 (the new PDF) with S6's specs and docs | ✅ 40 / 40 — CMP-02 scanned 872 files with the 7 workplace markers of the local list (present; it isn't in a `git archive`, so it was copied in), CMP-12 the new 42-page PDF (fonts Be Vietnam Pro, JetBrains Mono and Noto Sans Math only); CMP-04 once more without the workbench guard: the E2E server answers on none of this machine's non-loopback addresses |
+
+**Deploy simulation (STM-12).** Two E2E builds, served one after the other on localhost:3006 from one
+database (PGlite), one model folder and one auth secret: the pushed v1 tree 8c2d5ba (the bundle that is
+live now) and the candidate 5f8cb3e. One browser stayed open across the switch, as tabs stay open
+across a real deploy. The old server created five v1 workspaces, a v1 guest draft, a ready model
+(downloaded once) and two pending reservations. Then, on the new server:
+
+- **Migration 0004 on 0003 data** applies cleanly, with no error in the server log. Its new check (a
+  row is `ready` or has an upload expiry) holds for every row the old code writes: it sets the expiry
+  on each pending row and clears it only on `ready`. PGlite is Postgres in WebAssembly, so the
+  constraints were validated against the existing rows as on Postgres.
+  - The ready model is listed and downloads, also through its fallback stream.
+  - The pending reservations keep their place (3 models, 152 bytes), and an old reservation's link and
+    complete still work.
+  - MC-1 on migrated rows: an old reservation deleted (`204`) keeps counting while its link works — a
+    late `PUT` (`200`) leaves the usage at 3 models and 152 bytes — and another size for the held id
+    is `409`.
+- **v1 workspace:** it opens as v2 with the same content, and saves as v2 with the old figures
+  unchanged and a new one added.
+- **Fix A, an old tab against the new server:**
+  - Its save over a scene that now has static models is refused, and the static models are kept. The
+    save status turns to *error*: "This workspace now has static models, which this page can't show.
+    Reload the page to keep editing; your latest changes in this tab weren't saved."
+  - A stale save over a scene without them gets the usual conflict dialog (`409`).
+  - *Overwrite with mine*, after a static model was added, is refused with the same message; the
+    static model and the v2 edit are kept.
+  - A save without static models still goes through and is stored as v2.
+- **Duplicate:** a v1 row is duplicated as v2 with the same content and opens in the editor; a
+  duplicate keeps the static models.
+- **Guest draft:** the v1 draft opens in the new editor as v2 with nothing lost and saves as v2; a
+  static model added in a new tab is kept in the draft.
+- **Fix B:** a draft of a newer version (v3) shows "Your draft was saved by a newer version of Artikin.
+  Reload the page to open it; this tab won't change it." and stays unchanged.
+- No request left localhost, and no page error occurred.
+
+**Finding ST-1 (low–medium, S8): an old guest tab can still overwrite a v2 draft.**
+
+- What happened: the new tab saved a static model in the guest draft. The old tab, open since before
+  the deploy, then wrote its next edit over it: the draft became version 1 with no static models (3
+  figures).
+- Effect: the static model's placement is lost from the draft; its file stays in Saved models. It takes
+  two guest tabs across the deploy: one reloaded and given a static model, then an edit in the old one.
+- Cause: the guard that refuses such writes (`storedDraftIsNewer` in `tryWriteGuestDraft`, reason
+  `"newer-version"`) is new in this release, so the deployed v1 bundle doesn't have it, and both bundles
+  write the key `artikin:draft:v1`. The guard only protects drafts from the bundles that come after this
+  one.
+- Docs: three texts claim more than holds for this deploy — ARCHITECTURE §11 ("its guest-draft writes
+  are refused while the stored draft is newer"), ADR-074 ("A tab still running v1 can't drop them: …
+  and its guest-draft writes too") and the STM-06 expectation.
+- Suggested fix: store v2 drafts under a key that v1 bundles never write (e.g. `artikin:draft:v2`,
+  reading `…:v1` only when it is missing), or accept the gap and correct the three texts. A new key only
+  helps if it ships with this deploy, since the tabs that can do harm are the v1 tabs open at the switch.
+
+**Static model behaviour.** S8's STM-01…04 and S6's STM-10/11 cover it end to end:
+
+- import as a static model after `NO_SKELETON` (STM-01) and `UNSUPPORTED_RIG` (STM-10), and straight
+  from **Add figure** (STM-02);
+- place, drag, lift, turn (ring and panel), height, drop to floor and hide (STM-01); undo and redo of
+  hide, duplicate and delete (STM-11);
+- the pose lock (`L`) and each model's own lock (STM-02);
+- the box where the file is missing, and re-importing it (STM-03); the account copy downloaded by a
+  second device (STM-04);
+- no thumbnail while a static model is in the scene (STM-03: no PATCH carries one, none is stored);
+- 8 per scene: "Models 8/8", the notice "A scene can hold up to 8 static models" and the import entry
+  disabled (STM-11); the server refuses 9 (`400`) and keeps 8;
+- accessibility: the offer (STM-01, STM-10), the panel (STM-01) and the missing-file state (STM-03)
+  are axe clean; as on other pages, axe left only colour-contrast checks it couldn't decide for a
+  manual review.
+
+**Hosting cost (COST-08).** Static models use the model library's requests and add none. Measured:
+
+| Scene | Requests that can run server code |
+|---|---|
+| An unknown static model | `GET /editor/:id`, `GET /api/models` |
+| The kept one, first visit | the same, plus `GET /api/models/:id/download` and the file's `GET /api/model-storage` |
+| The kept one again | `GET /editor/:id`, `GET /api/models` |
+| A figure model and a static model | `GET /editor/:id`, `GET /api/models` (one list for both) |
+| A guest draft with a static model | `GET /editor` only (no `/api/**`) |
+
+**Verdict: ready to push from the QA side.** Verify, the full E2E with every flag on, compliance,
+migration 0004 and the v1 → v2 path are green, and MC-1…MC-5 are fixed. One decision is needed before
+the push: ST-1 (S8). Either change the draft key in this deploy, or accept the gap and correct the docs.
+
+Not covered: 0004 on a real Postgres (PGlite only, as for every migration here), the real Vercel Blob
+store, and real GPUs (owner checks, §8).
