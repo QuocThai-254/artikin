@@ -174,3 +174,22 @@ describe("readAssistantConfig in E2E builds (NEXT_PUBLIC_E2E=1)", () => {
     expect(config.enabled).toBe(used);
   });
 });
+
+describe.each([
+  ["a normal build", false],
+  ["an E2E build", true],
+])("provider keys set to a space in %s", (_kind, e2e) => {
+  // The E2E harness blanks the keys of .env.local this way (CMP-13, TEST_PLAN §4.24).
+  const BLANK_KEYS = { GEMINI_API_KEY: " ", OPENROUTER_API_KEY: " ", GROQ_API_KEY: " " };
+
+  it("count as no key: no provider, so with nothing else configured the assistant is off", () => {
+    const config = readAssistantConfig(BLANK_KEYS, { e2eBuild: e2e });
+    expect(config.chains).toEqual({ supervisor: [], guide: [], vision: [] });
+    expect(config).toMatchObject({ enabled: false, poseEnabled: false, ownKeyEnabled: false });
+    expect(availabilityOf(config)).toEqual({ enabled: false, pose: false, providers: [], ownKey: false });
+    // Also when the chains name those providers.
+    const named = readAssistantConfig({ ...BLANK_KEYS, AI_SUPERVISOR_MODELS: "gemini:a,openrouter:b,groq:c", AI_GUIDE_MODELS: "groq:c" }, { e2eBuild: e2e });
+    expect(named.chains).toEqual({ supervisor: [], guide: [], vision: [] });
+    expect(named.enabled).toBe(false);
+  });
+});
