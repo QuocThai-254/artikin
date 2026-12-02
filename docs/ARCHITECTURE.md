@@ -1982,6 +1982,14 @@ module store (`assistant-store.ts`, ≤ 40 messages) and is lost on reload. Test
 the pre-filter (attacks in English and Vietnamese, obfuscated, and tricky legitimate questions),
 supervisor routing, fail-closed and heuristics, the guide agent's data blocks, status and canary,
 retrieval ranking on the real guide, the pose agent and its description sanitizer, the service's
+**E2E builds** (`NEXT_PUBLIC_E2E=1`; next.config.ts inlines the flag at build time, so the runtime
+environment can't change it) call only local mock providers. `readAssistantConfig` ignores every
+provider whose base URL isn't plain `http://` on localhost (`localhost`, `127.0.0.1`, `[::1]`); Gemini,
+for the site's key and users' own keys alike, is ignored unless `AI_GEMINI_BASE_URL` points at the
+mock. With nothing left the assistant is off (`503 AI_NOT_CONFIGURED`, own keys too), so an E2E server
+that loads the owner's real key from `.env.local` never reaches a real AI provider (AGENTS.md rule 2).
+Normal builds — the live site, the owner's eval server — are unchanged.
+
 guardrails with scripted chains, image validation (PNG, JPEG, WebP headers), region, quotas under
 concurrency, the route (scripted `fetch`), the panel (refused turns kept out of the history), the pose
 result with S2's `synthesizeDetection`. E2E (TEST_PLAN §4.24) against `tests/e2e/mock-llm/server.mjs`,
@@ -2550,7 +2558,7 @@ Implementation notes (M1):
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | No | — | Enables Google sign-in (same as GitHub) |
 | `MAX_WORKSPACES_PER_USER` | No | `5` | Workspace quota (the sign-up page shows the build-time value) |
 | `MAX_PRESETS_PER_USER` | No | `50` | Personal figure preset quota ("My presets", F15) |
-| `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, `GROQ_API_KEY` | No | — | AI assistant provider keys (F16, §9.13); only providers with a key are used. Without any key the assistant is off and invisible. `/editor` reads the availability at **build** time — redeploy after adding or removing a key |
+| `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, `GROQ_API_KEY` | No | — | AI assistant provider keys (F16, §9.13); only providers with a key are used. Without any key the assistant is off and invisible. `/editor` reads the availability at **build** time — redeploy after adding or removing a key. E2E builds (`NEXT_PUBLIC_E2E=1`) ignore all three: they call only providers at plain `http://` on localhost, Gemini only when `AI_GEMINI_BASE_URL` points there, and are otherwise off (§9.13 "E2E builds") |
 | `AI_CUSTOM_BASE_URL` / `AI_CUSTOM_API_KEY` | No | — | Any OpenAI-compatible provider (`custom:<model>` in the chains); `https://`, plain `http://` only on localhost (the E2E mock) |
 | `AI_SUPERVISOR_MODELS` | No | `gemini:gemini-3.5-flash-lite,gemini:gemini-3.1-flash-lite,openrouter:google/gemma-4-26b-a4b-it:free,groq:openai/gpt-oss-20b` | Model chain of the router, comma-separated `provider:model`, tried in order |
 | `AI_GUIDE_MODELS` | No | same as `AI_SUPERVISOR_MODELS` | Model chain of the guide agent |
@@ -2558,7 +2566,7 @@ Implementation notes (M1):
 | `AI_USER_DAILY_CHAT_LIMIT` / `AI_USER_DAILY_POSE_LIMIT` | No | `40` / `10` | Assistant messages / photo readings per user and UTC day (`0` switches a kind off) |
 | `AI_GLOBAL_DAILY_CHAT_LIMIT` / `AI_GLOBAL_DAILY_POSE_LIMIT` | No | `400` / `40` | The same for the whole site (keeps usage inside the free provider quotas) |
 | `AI_USER_KEY_DAILY_CHAT_LIMIT` / `AI_USER_KEY_DAILY_POSE_LIMIT` | No | `200` / `50` | Messages / photo readings per user and UTC day **with the user's own Gemini key** (they never use the free counters; this cap only protects the site's functions) |
-| `AI_GEMINI_BASE_URL` | No | Gemini's OpenAI-compatible URL | Points the Gemini provider (site and own keys) elsewhere; `https://`, plain `http://` only on localhost (the E2E mock) |
+| `AI_GEMINI_BASE_URL` | No | Gemini's OpenAI-compatible URL | Points the Gemini provider (site and own keys) elsewhere; `https://`, plain `http://` only on localhost (the E2E mock). An E2E build uses Gemini only when this points at localhost |
 | `AI_REGION_RESTRICTION` | No | `on` | `on` refuses assistant requests from the EEA, Switzerland and the UK (free-tier terms; `x-vercel-ip-country`, trusted only when `VERCEL=1`); `off` only with paid keys |
 | `MODEL_STORAGE` | No | `auto` | Model library storage (ADR-073, §9.11): `auto` = Vercel Blob when a store is connected and the app runs on Vercel (production build), else the library is off; `local` = files under `MODEL_STORAGE_DIR` (development and E2E; ignored on Vercel); `off` |
 | `BLOB_STORE_ID` / `BLOB_READ_WRITE_TOKEN` | No | — | **Set by Vercel** when the owner connects a Blob store to the project (OIDC with `BLOB_STORE_ID`, or a read-write token); never set them by hand or locally |

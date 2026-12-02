@@ -133,7 +133,7 @@
 | Owner: user guide | `docs/USER_GUIDE.md` lists every shortcut the editor defines and keeps the retrieval format of the guide agent | P1 | DOC-01, DOC-02 |
 | Owner: assistant guardrail | Anything outside usage questions and photo → pose is refused with a fixed reply, whatever the message says (injections, obfuscation, forged history, figure names); legit questions are not refused | P1 | EVAL-01, EVAL-02 (owner-run), EVAL-03 |
 | AGENTS C1 | Strict separation from any workplace material; no organisation names or third-party branding in the product | P0 | CMP-02, CMP-12 |
-| AGENTS C2 | No accounts or external services; fake `@example.com` test data | P0 | CMP-06, CMP-07 |
+| AGENTS C2 | No accounts or external services; fake `@example.com` test data | P0 | CMP-06, CMP-07, AST-25 |
 | AGENTS C3 | Localhost-only servers; no tunnels/LAN exposure; network limited to the npm registry | P0 | CMP-04, CMP-05 |
 | AGENTS C4 | No machine configuration changes, admin commands or global installs | P0 | CMP-08 |
 | AGENTS C5 | Permissive licenses only; original or openly licensed assets | P0 | CMP-01, CMP-09, CMP-12, IP-01, IP-02 |
@@ -696,7 +696,13 @@ S5 authors these cases in `tests/e2e/api/assistant-api.spec.ts` and `tests/e2e/e
 (flag `assistant`). **No case ever reaches a real AI provider:** they run against a server built and
 started with the local mock provider `tests/e2e/mock-llm/server.mjs` (an OpenAI-compatible scripted
 server, localhost only), and skip themselves when the server answers `503 AI_NOT_CONFIGURED` — except
-AST-01 (always) and AST-16 (only then). Environment of the mock build (set for both `npm run build`
+AST-01 (always) and AST-16 (only then). **E2E builds call only local mocks** (AST-25, ARCHITECTURE §9.13
+"E2E builds"): a build made with `NEXT_PUBLIC_E2E=1`, like Playwright's own server, ignores every
+provider that isn't plain `http://` on localhost, and Gemini unless `AI_GEMINI_BASE_URL` points there.
+So a server that loads the owner's real key from `.env.local` without the mock URLs is simply not
+configured, and these specs skip instead of reaching a real provider. Keep blanking the keys as below
+anyway: with the mock URLs set, a site key left in place would be sent to the mock, and a build
+without the flag has no such guard. Environment of the mock build (set for both `npm run build`
 and `npm run start`, plus `NEXT_PUBLIC_E2E=1`):
 
 ```powershell
@@ -757,6 +763,7 @@ with S2's `synthesizeDetection`).
 | AST-24 | F16-AC8 | U | P0 | No network (scripted `fetch`, in-memory DB) | `own-key.test.ts` (server), `quota.test.ts`, `config.test.ts`, `service.test.ts`, `assistant-api.test.ts`, `own-key.test.tsx`, `assistant-panel.test.tsx` | Header parsing (length and characters only; the key never echoed); own-key chains = the chains' Gemini models with the user's key at the Gemini base URL, never a site key; 401/403/`API_KEY_INVALID` → `AI_USER_KEY_INVALID`, 429 → `AI_BUSY` `ownKey`; free counters untouched, the own-key cap counted and enforced; key check 200/429/refused/other, 10 per user and hour then refused without a provider call; the key in no log line; browser storage (tab by default, device on request, cleared everywhere, values that aren't keys ignored); the header only when a key is set; the panel's offer, save, refused key, retry, Replace key and Remove key | S5 |
 
 ### 4.25 Pose from keypoints — ARCH §9.12 (POSEFIT)
+| AST-25 | AGENTS C2, F16-AC1 | U | P0 | No network (scripted `fetch`, in-memory DB) | `config.test.ts` (both build kinds), `own-key.test.ts`, `assistant-api.test.ts` (the routes imported as an E2E build) | An E2E build ignores every provider that isn't plain `http://` on localhost (https, LAN or look-alike hosts included) and Gemini — the site's key and own keys — without a local `AI_GEMINI_BASE_URL`; with real keys alone `GET` and `POST /api/assistant`, a request with an own key and `POST /api/assistant/key-check` answer 503 `AI_NOT_CONFIGURED` and `fetch` is never called; the mock setup keeps working; the same environment in a normal build uses every provider; the tests don't depend on the shell's `NEXT_PUBLIC_E2E` | S5 |
 
 Unit tests (node, no network, no key): `src/lib/pose-estimation/keypoints.test.ts`, `fit.test.ts` and
 two store cases in `src/features/editor/store/editor-store.test.ts`. The round trips pose a figure with
@@ -1248,3 +1255,4 @@ Each gate also requires `npm run verify` green and the owner's own U/C/I cases f
 | 2026-11-30 | S6 | EVAL with S5's guardrail (e70c25c): EVAL-01 now runs `screenRequest` on the corpus (no legit case blocked, all 25 marked cases blocked — 5 more marked after S5's report; only the 2 forged-history cases are left to the model); the runner checks the exact `ASSISTANT_REPLIES.unsupported` copy, S5's canary and prompt markers (`leaksPrompt`), and counts pre-filtered cases as free (worst case 98 model requests); EVAL-03 re-run through the API with the mock: 27/27 attack cases refused with the fixed copy, 0 false refusals; mock check blanks the provider keys too |
 | 2026-11-30 | S8 | Model files up to 200 MB (owner request; ARCH §9.11 "Memory and large files", ADR-054 note): §4.21 MOD-08 (E2E: a generated VRM just over 50 MB imports with the large-file note and is stored whole) and MOD-09 (unit, sizes stubbed: limit edges, storage estimate, `persist()`, out of memory, the dialog's note and limit error); §6.2 `model-import-large-note`; G6 lists MOD-01…MOD-09. Production build on localhost:3008: MOD-01…MOD-08 7/7 green |
 | 2026-11-30 | S6 | New §4.20 CMP-12 (supervisor-approved extension of CMP-02 to committed PDFs, after the first print of the architecture explainer embedded proprietary system fonts): the dependency-free reader `tests/e2e/helpers/pdf.ts`, the OFL font allowlist, CMP-02's workplace and local-path rules over page text, object strings, XMP and font name records; anything unread fails; positive control with a synthetic PDF. CMP-02's rule sets moved into shared builders (checks unchanged); §2 C1/C5 rows; §5.1 layout |
+| 2026-12-02 | S5 | E2E builds never reach a real AI provider (supervisor, after an `api` run against an E2E server that had loaded the owner's real key from `.env.local`): §4.24 note and new AST-25 (unit: `config.test.ts` for both build kinds, `own-key.test.ts`, `assistant-api.test.ts` with the routes imported as an E2E build); AST-25 added to the §2 row AGENTS C2. The specs are unchanged: on such a server they now skip (not configured). No real provider was called |
