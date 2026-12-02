@@ -366,10 +366,10 @@ test.describe("Conflicts", () => {
     await other.setNumber("bone-input-flex", 20);
     await expect(other.page.getByTestId("conflict-dialog")).toBeVisible({ timeout: 15_000 });
     await other.page.getByTestId("conflict-reload").click();
-    await other.waitForReady();
-    expect(await other.boneValue(FIGURE, "leftLowerArm")).toEqual(
-      await editor.boneValue(FIGURE, "leftLowerArm"),
-    );
+    // "Reload latest" re-reads the workspace in place (no page load): wait until it has arrived.
+    await expect(other.page.getByTestId("conflict-dialog")).toBeHidden({ timeout: 15_000 });
+    const latest = await editor.boneValue(FIGURE, "leftLowerArm");
+    await expect.poll(() => other.boneValue(FIGURE, "leftLowerArm")).toEqual(latest);
 
     await editor.setNumber("bone-input-flex", 110);
     await waitForSaved(editor);

@@ -5,7 +5,8 @@ Owner: S6 "QA & release". Test cases and harness: [TEST_PLAN.md](TEST_PLAN.md). 
 performance and accessibility reviews are recorded") and is updated until G5 is signed off.
 
 **Status: release run green on the frozen tree (2026-11-26 20:54–21:04) — every G5 check passed;
-G6 (model import, v1.1) is reported separately in §10.** What remains is run by the owner after
+G6 (model import, v1.1) is reported separately in §10, and the model cloud library's QA and security
+pass (ADR-073, 2026-12-02) in §11.** What remains is run by the owner after
 deploying (§8); watch items are in §9.
 
 ## 1. How to reproduce
@@ -161,6 +162,7 @@ whose contrast axe could not decide (text over gradients).
 | Environment documentation | ✅ `.env.example`, ARCHITECTURE §16.1 |
 | PGlite in the production path | ✅ fixed (S1, ADR-050): app code loads PGlite only on demand (DEP-06: 284 source files, one loader `src/lib/db/client.ts`); a `VERCEL=1` build traces **0 PGlite files** into its 7 database functions — 2.6–3.3 MB each instead of 22.0–22.6 MB (DEP-07; negative control: the normal build fails with 187 files per function). The same build has no test hook (SEC-04, 59 client chunks). Final release run: 21 function traces, none with a PGlite file |
 | Cost budget COST-01…06 (all four free-hosting flags flipped) | ✅ COST-01: `/`, `/sign-in`, `/sign-up`, `/editor` prerendered, `/workspaces` dynamic · ✅ COST-02: an anonymous `/` visit makes no API call and gets no per-request response · ✅ COST-03: on the repeat dashboard visit 3 of 3 thumbnails come from the browser cache (versioned URLs, `immutable`) · ✅ COST-04: 60 s of orbit/zoom/pan → 0 PATCH, the view marked pending; Ctrl+S → exactly 1 PATCH with the new view; Ctrl+S with nothing pending → none · ✅ COST-06: a revoked session keeps working from the cookie cache (≤ 5 min, ADR-055), and with `DB_LOG_QUERIES=1` the database queries per request are list API 1, dashboard 1, repeat dashboard 1, signed-in `/sign-in` redirect 0, anonymous `/` and `/sign-in` 0 (sign-in 5) — ARCHITECTURE §6.5 confirmed · ✅ COST-05: 10 real-time minutes of editing (a change per second for 25 s, 5 s pause) → **19 PATCH** in total — 19 scene saves (budget ⌈t/30 s⌉+1 = 22), 4 thumbnails all inside scene saves (budget 7), largest 6.2 KB |
+| Model library (ADR-073; COST-06, COST-07 — 2026-12-02, §11) | ✅ a signed-in editor open adds one `GET /api/models` (one function, 2 database queries) only when a figure shows an imported model, also when the file is already on the device; the first visit on a new device adds the download link (one function) and the file's `GET` from the store (no function on Vercel); guests send no `/api/**` request |
 
 ## 8. Owner-run checks (agents never deploy or use external services)
 
@@ -194,7 +196,10 @@ Step by step in the README, section "Checks after deploying (owner)":
 
 ## 9. Open items
 
-No open finding. Watch items for the owner:
+No open finding for G5. Open for the model cloud library (§11, S3): **MC-1** (medium — an upload link
+outlives its reservation; MCL-28 tracks it), **MC-2** (low — the allowlist trusts unverified e-mail
+addresses) and **MC-3** (low, cost — shorten the direct download link); MC-4 and MC-5 are notes.
+Watch items for the owner:
 
 - PERF-09 on software rendering: the 4-figure orbit at 1920×1080 kept a long tail (p95 242 ms) while
   throughput rose; the frame rate on a real GPU (PERF-01/02, §8) decides.
@@ -218,3 +223,86 @@ All rows below were re-checked in the final release run on the frozen tree (20:5
 | Loading cost | ✅ measured by S6 on a normal build of the final tree: the three-vrm / VRM code sits in 4 on-demand chunks (99.8 KB gzip in total) — none of them is among the 18 scripts that `/editor` loads at first (its server HTML); PERF-04 (three.js on the editor only) ✅ |
 | Development harness | `/dev/model-import` answers 404 in production builds and is not in the sitemap |
 | Copyrighted content | ✅ none in the repository (IP-01); importing requires the rights confirmation (`model-import-rights`) |
+
+## 11. Model cloud library — QA and security pass (ADR-073, 2026-12-02)
+
+Scope: the private model copies in the account (owner request: a model imported on one device must
+show on every device) — S3's server (9a7de73, afa4643, 9ca604a; docs 7b4b7b1, 77c0ea9) and S8's client
+(6e0232f; docs 5995bae). **Tested tree: snapshot 647043c** (`git archive`; the pushed `origin/main`
+8c2d5ba differs only by the architecture PDF), outside the repository with its own copy of
+`node_modules`, so other sessions' work in progress could not affect builds or results; S6's new and
+changed specs were copied in. Localhost only: no `.env.local` in the snapshot, a throwaway auth secret
+per shell, the AI provider keys blank, the local mock AI provider with `E2E_AI_MOCK=1`, and a workbench
+network guard in every Node process (it logged no outside connection; it also blocks CMP-04's own probe
+of this machine's addresses, so CMP-04 was run once more without it).
+
+| Check | Result |
+|---|---|
+| `npm run verify` (`.next-s6`) | ✅ exit 0 in 103 s — lockfile 973 / 973 public URLs, ESLint, TypeScript, Vitest 93 files / 1,096 tests (MCL-13…15 and MCL-26 included), normal build |
+| `VERCEL=1` build (`.next-s6-vercel`) | ✅ DEP-06 / DEP-07 green in every full run; SEC-04 green on the normal build |
+| Full E2E on a fresh E2E build, every flag on (mock AI with the opt-in, SEC-04 and DEP-07 scans) | 283 passed, 5 failed, 7 skipped (opt-in: COST-05, COST-06 exact count, 4 × PERF-09; AST-16 needs a build without a provider), 12.5 min. All five failures re-ran green (5 / 5) and were harness timing, not product bugs: **AST-02…05** — on a fresh database the first four sign-ups passed their 15 s timeout while the compliance scans ran (the first query opens PGlite: 4.5 s even on an idle machine, 0.1 s afterwards) → new `globalSetup` warm-up (TEST_PLAN §5.2); **SAVE-08** — "Reload latest" re-reads the workspace in place, so `waitForReady()` returned at once and read the old pose → the spec waits for the dialog to close |
+| Second full run, same build, fresh database, new cases | 296 passed, 1 failed, 7 skipped (11.1 min): AST-02…05 and SAVE-08 green; the one failure was MCL-27's first, exact-pixel comparison (see below), since replaced. MCL-28 fails as expected |
+| Final full run, same build, fresh database | ✅ **297 passed** (MCL-28 as its expected failure), 7 skipped (opt-in, as above), **0 failed, 0 flaky**, 10.6 min — compliance 40 / 40, api 80 + 1 opt-in, ui 40 / 40, editor 137 + 6 skipped |
+| MCL-01…12 (S3, API) and MCL-21…25 (S8, editor) | ✅ green in every full run; MCL-13…15, MCL-26 (unit) in Vitest |
+| New S6 cases (TEST_PLAN §4.27) | ✅ MCL-16…20, MCL-27, MCL-29, COST-07; MCL-28 fails as expected (MC-1). MCL-27 under load: 4 / 4 (48 / 48 with MCL-21…25 and MOD-* next to it, 3 workers) |
+| COST-06 (b), query-logging server, alone | ✅ unchanged: list 1, dashboard 1, repeat dashboard 1, signed-in `/sign-in` 0, anonymous `/` and `/sign-in` 0, sign-in 5 — and `GET /api/models` **2** (the account's models, then its monthly usage) |
+| CMP-04 without the workbench guard | ✅ the E2E server answers on none of this machine's 5 non-loopback addresses |
+| The E2E override header in a normal build (`.next-s6` on :3106, `MODEL_STORAGE=local`) | ✅ inert: `storage: "off"`, `siteUploadsPerMonth: 0`, `userModels: 0`, an allowlist and malformed JSON changed nothing (library enabled, `201`). The header's name is still in a server chunk: the gate is a runtime check (`NEXT_PUBLIC_E2E` inlined as `"0"`, plus `VERCEL !== "1"`) |
+| Compliance project with the new files | ✅ 40 / 40 |
+
+**The owner's scenario, two devices.** MCL-21 (S8): device A imports with the copy ticked; device B,
+an empty browser on the same account, opens the workspace and the model downloads by itself, is
+verified against its SHA-256, kept in B's IndexedDB and shown; B uploads nothing, the only request that
+carries the file is A's `PUT` to the storage, and no thumbnail is sent. MCL-27 (S6): a model imported
+before the feature (in the browser only, no remembered choice) is never uploaded by itself — reopening
+the workspace reads the account's list once and offers **Keep in my account**; one tap sends one `PUT`;
+then an empty third browser downloads it and draws the model, not the mannequin: 61,178 triangles as on
+the importing device (the mannequin: 134,546), no wood-coloured pixels (the mannequin: 3.28 %) and the
+model's white on 4.13 % of the canvas on both devices. Exact pixel equality between two browsers is
+not stable under load (identical cameras, yet a few pixels' offset in 2 of 3 loaded runs), so the
+comparison uses colours and triangles.
+
+**Hosting cost of the library (COST-07, COST-06).** Opening the editor signed in costs the page itself
+(`GET /editor/:id`, one function) and, only when a figure shows an imported model, one
+`GET /api/models` per page (one function, two queries) — also when the file is already on the device.
+The first visit on a new device adds `GET /api/models/:id/download` (one function, one transaction:
+the monthly bytes and a ticket) and the file's `GET`, which on Vercel goes to the private Blob store
+(no function); the fallback stream runs only after a failed direct download. Guests send no `/api/**`
+request. Keeping a model costs `POST /api/models`, the `PUT` to the store and `POST …/complete` (one
+storage `head`).
+
+**Security review** (S6, with an independent read-only review of the server and client code; the
+runtime checks above and in MCL-16…20, MCL-28, MCL-29 confirm or refute each point):
+
+| # | Severity | Finding | Evidence | Owner — suggested fix |
+|---|---|---|---|---|
+| MC-1 | Medium | **An upload link outlives its reservation.** After `DELETE`, a `422` size mismatch or a new reservation of the same id with a smaller size, the old link still stores up to its signed cap (200 MB). Those bytes are counted nowhere and never cleaned up, so the account and site storage caps can be bypassed (the site cap exists because past Hobby's 1 GB-month the store is blocked for 30 days); a user who deletes a model while a retried upload is in flight also keeps a file they believe deleted | MCL-28: all three `PUT`s answer 200 and the account's storage folder holds more bytes than it is counted for after each step. The local adapter mirrors the Blob presigned `PUT` (valid 30 min, no row check) | S3 — keep the reservation (hidden, still counted) until its link has expired and delete the file then; refuse a different size for an id whose reservation holds its place (`409`: one SHA-256 has one size); optionally shorter upload links. Then drop MCL-28's `test.fail` line |
+| MC-2 | Low | **The e-mail allowlist trusts unverified addresses.** E-mail/password sign-up never verifies, so anyone can register an allowlisted address that has no account yet and use the library (and lock the real person out) | `isAllowed` compares `session.user.email` only; sign-up signs in at once with `emailVerified: false` | S3 / owner — list only addresses that already have an account (document it), or allowlist user ids, or require `emailVerified` (OAuth accounts) |
+| MC-3 | Low (cost) | The documented gap "a presigned `GET` can be fetched more than once" is larger than stated: one counted 200 MB download can be fetched again for its whole 15 minutes — about 50 fetches use Hobby's 10 GB of monthly transfer | Review (needs a real Blob store) | S3 — a 60–120 s lifetime for the direct `GET` (the fallback covers slow starts); keep the allowlist on in production until MC-1 and MC-2 are fixed |
+| MC-4 | Info | Local adapter only (development, E2E): four parallel `PUT`s with one link → one `200` and three `500` (`EPERM` on the Windows rename) instead of `409`; the stored file stays intact and no temporary file remains | Probe on the normal build | S3 — answer `409` (e.g. an exclusive link or copy instead of the rename) |
+| MC-5 | Info | Every `POST …/complete` costs one storage `head`, without a rate limit | Review | S3 — optional per-account rate limit |
+
+Verified sound: isolation — another account's id answers exactly like a missing one and never reads,
+counts, uses up or deletes anything of the owner (MCL-04, MCL-16); keys are `models/<session user
+id>/<validated SHA-256>.glb` only. CSRF — `POST` bodies must be JSON, the session cookie is
+`SameSite=Lax`, no route answers another site's preflight (MCL-19), and the state-changing `GET`s refuse
+`cross-site` and `same-site` requests without using anything up (MCL-11, MCL-19). Signed links — an
+HMAC over operation, key, size cap and expiry, length-checked `timingSafeEqual`, a key pattern without
+`..`, backslashes, drive letters or stream suffixes; tampering and expiry → `403` (MCL-10, MCL-29); the
+size cap holds for declared and streamed bodies (MCL-09, MCL-29). Limits under parallel requests —
+count, bytes, monthly uploads and downloads never pass (MCL-17; on PGlite, which serializes
+transactions; the Postgres design — the account's row lock and conditional upserts — was reviewed, not
+run: no local Postgres). The fallback ticket — 192 random bits, consumed atomically once, bound to one
+model and account, replaced by a newer download (MCL-02, MCL-10, MCL-18). Served bytes are inert:
+`model/gltf-binary`, `nosniff`, `private, no-store`, whatever type the uploader claimed (MCL-19). Error
+bodies carry no e-mail address, signature, ticket, storage path or key, or stack frame, and the server
+log names no model, address, ticket, signature or model id (MCL-20).
+
+**Hashing the fallback ticket** (stored raw in `user_model.download_ticket`): not needed now. The
+ticket works only with the owner's signed session cookie, once, within 15 minutes; whoever holds that
+cookie can ask `/download` for a fresh, reusable link anyway, and Better Auth's own 30-day session
+tokens are stored the same way. Hash it if the fallback URL is ever made usable without a session.
+
+Not covered: concurrency on a real Postgres (reviewed only), the real Vercel Blob store (the owner's
+first real upload is the live check, ADR-073), and C1, bidirectional or zero-width characters in model
+names (accepted; shown only to their owner, as React text).

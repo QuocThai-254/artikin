@@ -114,7 +114,7 @@ test.describe("Hosting cost — server", () => {
     }
   });
 
-  test("COST-06 database queries per request: one for the dashboard and the list, none for public pages @p1", async ({
+  test("COST-06 database queries per request: one for the dashboard and the list, two for the model library, none for public pages @p1", async ({
     playwright,
   }, testInfo) => {
     requireFeatures("cookieCache", "staticPages");
@@ -150,6 +150,8 @@ test.describe("Hosting cost — server", () => {
         signedInSignIn: await measure("signedInSignIn", () => status(signedIn.get("/sign-in", { maxRedirects: 0 }))),
         anonymousHome: await measure("anonymousHome", () => status(anonymous.get("/"))),
         anonymousSignIn: await measure("anonymousSignIn", () => status(anonymous.get("/sign-in"))),
+        // The editor's one model-library read (COST-07), when a figure shows an imported model.
+        modelLibrary: await measure("modelLibrary", () => status(signedIn.get("/api/models"))),
       };
       testInfo.annotations.push({
         type: "info",
@@ -165,6 +167,7 @@ test.describe("Hosting cost — server", () => {
           signedInSignInRedirects: isRedirect(statuses.signedInSignIn ?? 0),
           anonymousHome: statuses.anonymousHome,
           anonymousSignIn: statuses.anonymousSignIn,
+          modelLibrary: statuses.modelLibrary,
         },
         "responses",
       ).toEqual({
@@ -174,8 +177,10 @@ test.describe("Hosting cost — server", () => {
         signedInSignInRedirects: true,
         anonymousHome: 200,
         anonymousSignIn: 200,
+        modelLibrary: 200,
       });
-      // ARCHITECTURE §6.5: the session comes from the cookie cache, so only the list is read.
+      // ARCHITECTURE §6.5: the session comes from the cookie cache, so only the list is read. The
+      // model library reads the account's models and its monthly usage (ADR-073).
       expect(counts, "database queries per request").toEqual({
         list: 1,
         dashboard: 1,
@@ -183,6 +188,7 @@ test.describe("Hosting cost — server", () => {
         signedInSignIn: 0,
         anonymousHome: 0,
         anonymousSignIn: 0,
+        modelLibrary: 2,
       });
     } finally {
       await signedIn.dispose();

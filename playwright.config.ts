@@ -12,7 +12,8 @@ import { E2E_PORT, RUNTIME } from "./tests/e2e/fixtures/runtime";
  * - editor     — the WebGL editor in Chromium (software rendering, at most 2 workers)
  *
  * Server: a production build (`npm run build` + `npm run start`) on http://localhost:3100 with its
- * own build dir (.next-e2e) and PGlite dir (.data/pglite-e2e), bound to localhost only. Switches:
+ * own build dir (.next-e2e) and PGlite dir (.data/pglite-e2e), bound to localhost only; before the
+ * first test, tests/e2e/global-setup.ts warms up its database. Switches:
  * E2E_BASE_URL, E2E_SERVER, E2E_SKIP_BUILD, E2E_SKIP_SERVER (tests/e2e/fixtures/runtime.ts),
  * E2E_FEATURES (tests/e2e/fixtures/features.ts) and E2E_AI_MOCK (tests/e2e/helpers/assistant.ts:
  * the server uses the local mock AI provider). Output: test-results/<run id>/ and
@@ -91,6 +92,7 @@ export const WEB_SERVER = {
 
 export default defineConfig({
   testDir: "./tests/e2e",
+  globalSetup: "./tests/e2e/global-setup.ts",
   outputDir: `./test-results/${RUN_ID}`,
   fullyParallel: true,
   forbidOnly: isCI,

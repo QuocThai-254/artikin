@@ -1,6 +1,18 @@
+import { createHash } from "node:crypto";
+
+import type { Page } from "@playwright/test";
+
+import { MODEL_CLOUD_TEST_HEADER } from "@/lib/model-cloud/testing";
+import { generateHumanoidFile } from "@/lib/model-import/testing/humanoid-fixture";
+
+import { expectJson } from "../fixtures/api-client";
 import { requireFeatures } from "../fixtures/features";
+import { RUNTIME } from "../fixtures/runtime";
+import { makeScene } from "../fixtures/scenes";
 import { expect, test } from "../fixtures/test";
 import { decodeDataUrl } from "../fixtures/thumbnails";
+import { EditorPage, GUEST_DRAFT_KEY } from "../helpers/editor";
+import { NetworkGuard } from "../helpers/guards";
 import {
   isCameraPending,
   patchThumbnail,
@@ -135,5 +147,157 @@ test.describe("Hosting cost — editing", () => {
       gaps.filter((gap) => gap < THUMBNAIL_MIN_GAP_MS - MAX_WAIT_MS),
       "thumbnail uploads closer than 90 s",
     ).toEqual([]);
+  });
+});
+
+/** The app's own requests that can run server code: pages and API calls (no static files). */
+function recordServerRequests(page: Page, replace: Record<string, string>): string[] {
+  const origin = new URL(RUNTIME.baseURL).origin;
+  const seen: string[] = [];
+  page.on("request", (request) => {
+    const url = new URL(request.url());
+    if (url.origin !== origin || url.pathname.startsWith("/_next/")) return;
+    if (request.resourceType() !== "document" && !url.pathname.startsWith("/api/")) return;
+    let path = url.pathname;
+    for (const [value, name] of Object.entries(replace)) path = path.replaceAll(value, name);
+    seen.push(`${request.method()} ${path}`);
+  });
+  return seen;
+}
+
+const modelLibraryRequests = (requests: readonly string[]) =>
+  requests.filter((request) => /\/api\/model/.test(request)).sort();
+
+function modelStatus(page: Page, id: string): Promise<string | null> {
+  return page.evaluate((modelId) => {
+    const hook = (window as unknown as { __artikinModelImport?: { status(id: string): string | null } })
+      .__artikinModelImport;
+    return hook ? hook.status(modelId) : null;
+  }, id);
+}
+
+test.describe("Hosting cost — the model library (ADR-073)", () => {
+  test.beforeEach(() => requireFeatures("editor", "cloudEditor", "modelImport", "modelCloud"));
+
+  test("COST-07 opening the editor reads the account's models once, and only when a figure shows an imported model @p0", async ({
+    page,
+    browser,
+    signedInPage,
+    editor,
+  }, testInfo) => {
+    test.setTimeout(180_000);
+    const { api } = signedInPage;
+    const { bytes, fileName } = generateHumanoidFile({ flavor: "vrm1", height: 1.6 });
+    const file = Buffer.from(bytes);
+    const modelId = createHash("sha256").update(file).digest("hex");
+    const unknownId = "5e".repeat(32);
+    const sceneWith = (id: string) => {
+      const scene = makeScene();
+      const figure = scene.mannequins[0];
+      if (!figure) throw new Error("scene without a figure");
+      figure.model = { source: "local", id, name: fileName, format: "vrm" };
+      return scene;
+    };
+
+    // The account keeps the model (uploaded through the API); this browser has never seen it.
+    const siteUnlimited = {
+      [MODEL_CLOUD_TEST_HEADER]: JSON.stringify({
+        limits: { siteBytes: 1e15, siteUploadsPerMonth: 1e9, siteDownloadBytesPerMonth: 1e15 },
+      }),
+    };
+    const reserved = await expectJson<{
+      upload: { method: string; url: string; headers: Record<string, string> };
+    }>(
+      await api.raw("POST", "/api/models", {
+        data: { id: modelId, name: fileName, format: "vrm", size: file.length },
+        headers: siteUnlimited,
+      }),
+      201,
+    );
+    const put = await api.raw(reserved.upload.method, reserved.upload.url, {
+      data: file,
+      headers: reserved.upload.headers,
+    });
+    expect(put.status(), "PUT").toBe(200);
+    await expectJson(
+      await api.raw("POST", `/api/models/${modelId}/complete`, { data: {}, headers: siteUnlimited }),
+      200,
+    );
+    const plain = await api.create();
+    const missing = await api.create({ scene: sceneWith(unknownId) });
+    const kept = await api.create({ scene: sceneWith(modelId) });
+
+    const requests = recordServerRequests(page, {
+      [plain.id]: ":plain",
+      [missing.id]: ":missing",
+      [kept.id]: ":kept",
+      [modelId]: ":model",
+    });
+    const during = async (action: () => Promise<void>) => {
+      const from = requests.length;
+      await action();
+      await page.waitForTimeout(2_000);
+      return requests.slice(from);
+    };
+    const opened = {
+      plain: await during(() => editor.openWorkspace(plain.id)),
+      missing: await during(async () => {
+        await editor.openWorkspace(missing.id);
+        await expect.poll(() => modelStatus(page, unknownId), { timeout: 30_000 }).toBe("missing");
+      }),
+      kept: await during(async () => {
+        await editor.openWorkspace(kept.id);
+        await expect.poll(() => modelStatus(page, modelId), { timeout: 60_000 }).toBe("ready");
+      }),
+      keptAgain: await during(async () => {
+        await page.reload();
+        await editor.waitForReady();
+        await expect.poll(() => modelStatus(page, modelId), { timeout: 30_000 }).toBe("ready");
+      }),
+    };
+
+    // A guest's draft with a model reference: no account, so no request at all.
+    const guestContext = await browser.newContext({
+      baseURL: RUNTIME.baseURL,
+      viewport: { width: 1280, height: 800 },
+    });
+    const guestNetwork = new NetworkGuard();
+    await guestNetwork.attach(guestContext);
+    let guest: string[];
+    try {
+      const guestPage = await guestContext.newPage();
+      guest = recordServerRequests(guestPage, { [unknownId]: ":unknown" });
+      await guestPage.goto("/robots.txt");
+      await guestPage.evaluate(([key, value]) => window.localStorage.setItem(key, value), [
+        GUEST_DRAFT_KEY,
+        JSON.stringify(sceneWith(unknownId)),
+      ] as const);
+      await new EditorPage(guestPage).openGuest();
+      await expect.poll(() => modelStatus(guestPage, unknownId), { timeout: 30_000 }).toBe("missing");
+      await guestPage.waitForTimeout(2_000);
+    } finally {
+      await guestContext.close();
+    }
+    expect(guestNetwork.blocked, "requests to hosts other than localhost (CMP-05)").toEqual([]);
+
+    testInfo.annotations.push({
+      type: "info",
+      description: Object.entries({ ...opened, guest })
+        .map(([name, list]) => `${name}: ${list.join(", ") || "none"}`)
+        .join(" · "),
+    });
+    expect(modelLibraryRequests(opened.plain), "a scene without an imported model").toEqual([]);
+    expect(modelLibraryRequests(opened.missing), "a model on no device and not in the account").toEqual([
+      "GET /api/models",
+    ]);
+    expect(modelLibraryRequests(opened.kept), "first visit on this device: the account's copy").toEqual([
+      "GET /api/model-storage",
+      "GET /api/models",
+      "GET /api/models/:model/download",
+    ]);
+    expect(modelLibraryRequests(opened.keptAgain), "next visit: the copy is on this device").toEqual([
+      "GET /api/models",
+    ]);
+    expect(guest.filter((request) => request.includes("/api/")), "guests").toEqual([]);
   });
 });
