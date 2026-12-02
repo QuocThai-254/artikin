@@ -7,15 +7,19 @@ flowchart TB
   analyse["5 · Analyse<br/>rest deltas · skeleton layout<br/>grounding samples · colliders"]
   idb[("IndexedDB artikin-models<br/>this browser")]
   rig["Imported rig<br/>driven by Artikin's semantic pose"]
+  static["Can't be posed: no skeleton or unknown bone names<br/>→ static model if the user chooses it<br/>skins baked · grounded · shown as it is"]
   ref["Scene keeps a reference only<br/>source, id, name, format"]
   server["Server<br/>never receives a thumbnail or picture of it"]
   copy[("Private copy in the account<br/>opt-in, signed in · the file only")]
   other["Another device, same account<br/>download → SHA-256 = id check<br/>→ IndexedDB → load"]
 
   file --> check --> hash --> load --> map --> analyse
+  map -.->|"no humanoid skeleton"| static
   analyse --> idb
   analyse --> rig
+  static --> idb
   rig --> ref
+  static --> ref
   ref -.->|"cloud save"| server
   idb -.->|"opt-in upload<br/>browser → storage"| copy
   copy -.->|"file missing on a device"| other

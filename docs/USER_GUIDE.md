@@ -91,13 +91,15 @@ move into the **More actions** menu.
 
 - **Figures**, with a count such as 2/8, one row per figure;
 - **Lights**, with a count such as 1/4, one row per light;
+- **Models**, with a count such as 1/8, one row per static model (only once the scene has one; see
+  "Import a static model");
 - the **Scene settings** button below the lists, which shows the floor, background, camera and
   display settings in the Properties panel.
 
 Click a name to select it, or double-click it to rename it in place. Each row also has a hide
-button (**Hide** / **Show** followed by the name), a lock button on figure rows (**Lock** /
-**Unlock** followed by the name) and a menu, **More actions for** followed by the name, with
-**Rename**, **Duplicate** (figures only) and **Delete**.
+button (**Hide** / **Show** followed by the name), a lock button on figure and model rows (**Lock**
+/ **Unlock** followed by the name) and a menu, **More actions for** followed by the name, with
+**Rename**, **Duplicate** (figures and models) and **Delete**.
 
 When the window is narrower than 1024 px, the Scene panel becomes a drawer: open it with the
 **Scene panel** button in the toolbar.
@@ -127,8 +129,8 @@ Troubleshooting).
 
 - **Figure** (only when the scene has more than one figure) and **Joint**: two lists for choosing
   what to edit without the mouse;
-- the settings of what is selected: a joint's sliders, a figure's body and placement, a light, or
-  the scene settings when nothing is selected;
+- the settings of what is selected: a joint's sliders, a figure's body and placement, a light, a
+  static model, or the scene settings when nothing is selected;
 - **Presets**, always at the bottom, with the **Pose**, **Hands**, **Body** and **Mine** tabs.
 
 When the window is narrower than 1024 px, the Properties panel becomes a drawer: open it with the
@@ -142,7 +144,7 @@ When the window is narrower than 1024 px, the Properties panel becomes a drawer:
 
 - what is selected, for example "Figure 1 · Left forearm (elbow)", or "Nothing selected";
 - the selected joint's angles;
-- "Pose locked" when the selected figure can't be edited;
+- "Pose locked" when the selected figure or static model can't be edited;
 - a hint for the current tool, for example "Click a body part, then drag a colored ring · sliders
   on the right for precise values";
 - what is locked, for example "Locked" or "View locked", with a hint such as "Locked · pose, lights
@@ -646,6 +648,38 @@ When a model can't be posed, the dialog says why:
   humanoid names (Hips, Spine, Head, LeftArm, LeftForeArm, LeftHand, LeftUpLeg, LeftLeg, LeftFoot),
   or export a VRM with a humanoid bone mapping.
 
+Either way, **Import as a static model** still adds the file as it is (see "Import a static
+model").
+
+### Import a static model
+
+<!-- keywords: static model, prop, object, statue, frozen pose, model without skeleton, can't be posed, unsupported rig, import as a static model, place model, scale model, turn model, model height -->
+
+**Import as a static model** appears in the import dialog when a file can't be posed: it has no
+skeleton, or Artikin doesn't recognise its bones. You can also start from **Add figure** →
+**Import a static model…**. A static model keeps the pose it has in the file: you can place, turn
+and scale it, light it and lock it, but not pose it. Any GLB or VRM up to 200 MB works.
+
+It appears on the floor next to your figures, selected, and is listed under **Models** in the Scene
+panel (up to 8 per scene). Its properties have:
+
+- **Size**: the slider and the **Height** field (**Size** for flat models) scale it evenly, in
+  meters;
+- **Placement**: **X**, **Y** and **Z** in meters, and **Drop to floor**, which puts its lowest point
+  on the floor;
+- **Rotation**: **Turn**, **Tilt** and **Roll**, in degrees;
+- **Hide**, **Lock**, **Duplicate** and **Delete**; **Replace…** shows another file in its place, at
+  the same height.
+
+With **Move figure** (`M`), drag the model to slide it on the floor, hold `Shift` to raise or lower
+it, and drag the orange ring on the floor to turn it (`Ctrl` snaps to 15°). A click selects it with
+any tool.
+
+The file is kept like any imported model: in this browser and, with the copy ticked, in your
+account. **Saved models** offers **Add** to place it again. Where the file is missing, a box with the
+model's name shows where it stands, and **Re-import the file…** in its properties brings it back.
+Presets, mirroring and the assistant work on figures only.
+
 ### Switch, replace or remove an imported model
 
 <!-- keywords: change model, back to mannequin, remove model, saved models, delete model, replace model -->
@@ -656,7 +690,9 @@ When a model can't be posed, the dialog says why:
   models** lists your models: the ones in this browser and, signed in, the ones in your account,
   each marked **This device** or **My account**. In that list, **Use** shows a model on the figure
   (downloading it first if needed), and the icons download it to this device, keep it in your
-  account, remove it from this device or delete it from your account, after you confirm.
+  account, remove it from this device or delete it from your account, after you confirm. The
+  shapes icon next to **Use** — **Add** for files imported as static models — places it as a static
+  model.
 - With a model shown: **Replace…** imports a different file for this figure, and **Use mannequin**
   goes back to the Artikin mannequin, keeping the pose.
 
@@ -679,6 +715,9 @@ Click **Re-import the file…** and choose the same file to see the model again.
 all your devices without importing it each time, keep a private copy in your account (see "Open
 your models on other devices"). When the account has a copy that isn't downloaded yet, the figure
 says so and offers **Download**.
+
+A static model whose file is missing shows a box with its name and "Not on this device" in its
+place, keeping its position and size; its properties offer the same buttons.
 
 ### Figure limits
 
@@ -808,7 +847,8 @@ pose is locked:
 - **Body preset**, **Proportions**, **Placement**, **Drop to floor** and the **Body model** buttons
   are disabled ("Pose locked — unlock to change pose, shape or position.");
 - presets are refused ("Pose locked — unlock to apply presets.");
-- **Move figure** can't move or turn it, and it can't be deleted.
+- **Move figure** can't move or turn it, and it can't be deleted;
+- static models can't be moved, turned, resized, replaced or deleted either, and none can be added.
 
 Still allowed: selecting it from the Scene panel or the **Joint** list, renaming, hiding,
 **Material** and **Tint**, duplicating it, and adding figures. Figures you add while the pose lock
@@ -852,6 +892,9 @@ the other figures stay editable.
 
 Click the same button (now "Unlock Figure 1") to edit it again. A duplicate of a locked figure is
 unlocked.
+
+A static model has the same **Lock** button on its row and in its properties. Clicking a locked
+model shows "This model is locked — unlock it to edit".
 
 ### Locks, undo and saving
 
@@ -1469,11 +1512,11 @@ editor. On a Mac, press `⌘` instead of `Ctrl`.
 | `4` | Right view |
 | `5` | Top view |
 | `Esc` | Cancel the current drag, close the open dialog, or clear the selection |
-| `Delete` or `Backspace` | Delete the selected figure or light |
+| `Delete` or `Backspace` | Delete the selected figure, light or static model |
 | `Ctrl` + `Z` | Undo |
 | `Ctrl` + `Shift` + `Z` or `Ctrl` + `Y` | Redo |
 | `Ctrl` + `S` | Save now (guest: save the draft in this browser) |
-| `Ctrl` + `D` | Duplicate the selected figure |
+| `Ctrl` + `D` | Duplicate the selected figure or static model |
 | `?` | Show the keyboard shortcuts |
 
 The ¾ views have no key. See "Modifier keys while dragging" for `Shift` and `Ctrl` during drags.
@@ -1489,12 +1532,13 @@ The ¾ views have no key. See "Modifier keys while dragging" for `Shift` and `Ct
 | `Shift` | A joint ring | Fine control, a quarter of the speed |
 | `Ctrl` | A joint ring | Snap the angle to 5° steps |
 | `Shift` | A figure, with **Move figure** | Lift or lower it instead of sliding it |
+| `Shift` | A static model, with **Move figure** | Raise or lower it instead of sliding it |
 | `Ctrl` | The turn ring, with **Move figure** | Snap the turn to 15° steps |
 | `Shift` | A light bulb | Move it horizontally, keeping its height |
 | `Shift` | Empty space, left button | Pan the camera instead of orbiting |
 
-For the ring keys, hold or release them at any time during the drag. For the figure and the bulb,
-hold `Shift` before you start dragging.
+For the ring keys, hold or release them at any time during the drag. For figures, static models
+and the bulb, hold `Shift` before you start dragging.
 
 ### When shortcuts don't work
 

@@ -818,7 +818,7 @@ clamp poses to ROM + drop unknown keys).
 
 ```jsonc
 {
-  "version": 1,
+  "version": 2,
   "mannequins": [
     {
       "id": "fig_8f3k2",
@@ -840,6 +840,15 @@ clamp poses to ROM + drop unknown keys).
       "colorTemperature": 4500,                  // Kelvin; null when a custom color is used
       "color": "#fff1e0",
       "castShadow": true, "shadowSoftness": 0.4, "visible": true
+    }
+  ],
+  "props": [                                   // static models (v2, §9.11, ADR-074); [] when none
+    {
+      "id": "prop_k2m9x4qa", "name": "Statue",
+      "model": { "source": "local", "id": "<sha-256 hex>", "name": "statue.glb", "format": "glb" },
+      "size": [0.62, 1.71, 0.3],               // the file's bounding box, in the file's units
+      "transform": { "position": [0.8, 0, 0], "rotation": [0, 30, 0], "scale": 1 }, // bottom centre (m), YXZ degrees, file units → m
+      "visible": true, "locked": false
     }
   ],
   "environment": {
@@ -865,10 +874,22 @@ Rules:
 - `lock` holds the scene-wide locks (PROJECT F6, §10): `pose`, `lights` and `view` (camera angle;
   additive — documents without it parse as unlocked). Locks are saved with the scene but are not undo
   steps (ADR-034); each figure also has its own `locked`.
-- Bounds: ≤ 8 mannequins, ≤ 4 lights, names ≤ 40 chars, all numbers finite and range-checked,
-  serialized size ≤ 256 KB. Unknown keys are stripped.
+- Bounds: ≤ 8 mannequins, ≤ 4 lights, ≤ 8 static models, names ≤ 40 chars, all numbers finite and
+  range-checked, serialized size ≤ 256 KB. Unknown keys are stripped.
+- `props` (scene v2, ADR-074): static models — imported files shown as they are, not posable
+  (§9.11). `transform.position` is the bottom centre of the model's bounding box; `rotation` is
+  `[x, y, z]` degrees applied in YXZ order (Turn = y, Tilt = x, Roll = z), each within ±180; `scale`
+  converts the file's units to meters and is clamped on read so the largest side stays within
+  1 cm–50 m (`SCENE_BOUNDS.propSize`, `clampPropScale`); `size` is the file's bounding box in its own
+  units (each ≥ 0 and at most 10⁶, the largest > 0). `model` is the same reference as a figure's
+  (below); `visible`/`locked` default to `true`/`false`.
 - Any change to the schema bumps `SCENE_VERSION` only when not backward compatible, and adds a
-  migration step in `parseScene`.
+  migration step in `parseScene`. **v2** (2026-12-02, ADR-074) added `props`; the 1 → 2 step adds
+  `props: []`. A page that only knows an older version refuses a newer document
+  (`UNSUPPORTED_VERSION`: "This scene was saved by a newer version of Artikin (scene version N; this
+  page supports M). Reload the page to open it."), and a tab still running an older bundle can't drop
+  the newer collections: the server refuses its save (§12) and the guest draft is never overwritten
+  (§11).
 
 **Implementation (M1)** — `schema.ts` (zod schemas, types, `SCENE_VERSION`, `SCENE_BOUNDS`),
 `parse.ts`, `defaults.ts`, `ids.ts`, barrel `index.ts`; tests in `scene.test.ts`.
@@ -878,10 +899,11 @@ Rules:
 | `parseScene(input, { clampPose? })` | `input`: object or JSON text. Returns `{ ok: true, scene, migratedFrom }` or `{ ok: false, error: { code, message, issues: [{ path, message }] } }` with `code` ∈ `INVALID_JSON` · `TOO_LARGE` (text or result > 256 KB) · `UNSUPPORTED_VERSION` (newer than `SCENE_VERSION`, or no migration path) · `VALIDATION_ERROR`. Never throws for bad input. |
 | `PoseClampHook` | `(pose, { mannequin }) => pose` in semantic degrees; applied to every figure after validation; its output is re-validated (an invalid result throws — programming error). S2 plugs `clampPose` from `rom.ts`/`pose-math.ts` here. |
 | `parseSceneOrThrow` | Same, throws `SceneParseFailure` (`code`, `issues`). |
-| `SCENE_MIGRATIONS` / `migrateRawScene` | Migration registry keyed by the version it upgrades from (empty for v1). |
+| `SCENE_MIGRATIONS` / `migrateRawScene` | Migration registry keyed by the version it upgrades from (`1`: adds `props: []`). |
+| `SCENE_COLLECTIONS_ADDED` · `collectionsAddedSince(v)` · `droppedByOlderVersion(stored, v)` · `rawSceneVersion(input)` | Which collections each version added (`2: ["props"]`), the ones a document of version `v` can't carry, the ones it would drop from a stored scene (non-empty there), and the raw `version` of an unparsed input (or `null`): the downgrade guards of §11 and §12. |
 | `serializeScene(scene, { maxBytes? })` · `measureSceneBytes` | JSON text; throws `SceneTooLargeError` above 256 KB (UTF-8 bytes). |
 | `createDefaultScene()` | Fresh object: `fig_1` "Figure 1" (`classic-wooden`, wood `#d9b48f`, neutral pose, hips at `[0, 0.98, 0]`), `light_1` "Key light" (`[1.1, 2.4, 0.9]`, 0.45, 4500 K, shadows), ¾ front-left camera (`[3.6, 2.55, 5.35]` → `[0, 1.2, 0]`, 50 mm) that shows the whole figure and the key bulb (S2, approved; unit test in `editor-store.test.ts`). |
-| `createSceneObjectId("fig" \| "light", existingIds?)` | Random id like `fig_k3v9x0qa`, unique within the scene. |
+| `createSceneObjectId("fig" \| "light" \| "prop", existingIds?)` | Random id like `fig_k3v9x0qa`, unique within the scene. |
 
 Validation details: positions within ±50 m (camera ±100 m); figure `transform.rotation` is
 `[pitch, yaw, roll]` degrees within ±180 with the semantic signs of PROJECT §7.4 (pitch + = tip
@@ -890,7 +912,7 @@ within ±180 before ROM clamping (unknown bones and `hips` are dropped); `propor
 overrides of the 11 `BodyProportions` keys (§9.3; units defined by `proportions.ts`, sanity bound
 0–10); `intensity`, `shadowSoftness`, `ambient` 0–1; `colorTemperature` 2000–10000 K or `null`;
 `focalLength` 18–200 mm; `projection` `perspective` | `orthographic`; colors `#rrggbb` (lowercased);
-ids `[A-Za-z0-9_-]{1,64}`, unique across figures and lights; preset ids kebab-case ≤ 40; names
+ids `[A-Za-z0-9_-]{1,64}`, unique across figures, lights and static models; preset ids kebab-case ≤ 40; names
 trimmed, 1–40 chars. Omitted `locked`/`visible`/`pose`/`proportions` default to
 `false`/`true`/`{}`/`{}`. Limits come from `src/lib/config.ts`.
 
@@ -1402,11 +1424,12 @@ users may also keep an **opt-in private copy of the file in their account** (own
 2026-12-02, ADR-073: S3's server half — `/api/models`, storage, quotas — and this client half), so
 the model opens on their other devices; the file is uploaded only on that choice and only to that
 account. **Nothing derived from an imported model reaches the servers** (supervisor
-decision, privacy + IP): while any figure of the scene has `model` set, the cloud editor uploads no
-new workspace thumbnail (the last mannequin-only thumbnail stays, otherwise the dashboard
-placeholder; S4's persistence implements the skip). A user-initiated PNG export is a local download
-and stays allowed. Artikin ships no model files; tests and the dev harness use original humanoids
-generated in code (`src/lib/model-import/testing/`).
+decision, privacy + IP): while any figure of the scene has `model` set, or the scene has a static
+model, the cloud editor uploads no new workspace thumbnail (the last mannequin-only thumbnail stays,
+otherwise the dashboard placeholder; S4's persistence implements the skip). A user-initiated PNG
+export is a local download and stays allowed. Static models (files that can't be posed, shown as
+they are) are described below. Artikin ships no model files; tests and the dev harness use original
+humanoids generated in code (`src/lib/model-import/testing/`).
 
 ```mermaid
 flowchart TB
@@ -1418,15 +1441,19 @@ flowchart TB
   analyse["5 · Analyse<br/>rest deltas · skeleton layout<br/>grounding samples · colliders"]
   idb[("IndexedDB artikin-models<br/>this browser")]
   rig["Imported rig<br/>driven by Artikin's semantic pose"]
+  static["Can't be posed: no skeleton or unknown bone names<br/>→ static model if the user chooses it<br/>skins baked · grounded · shown as it is"]
   ref["Scene keeps a reference only<br/>source, id, name, format"]
   server["Server<br/>never receives a thumbnail or picture of it"]
   copy[("Private copy in the account<br/>opt-in, signed in · the file only")]
   other["Another device, same account<br/>download → SHA-256 = id check<br/>→ IndexedDB → load"]
 
   file --> check --> hash --> load --> map --> analyse
+  map -.->|"no humanoid skeleton"| static
   analyse --> idb
   analyse --> rig
+  static --> idb
   rig --> ref
+  static --> ref
   ref -.->|"cloud save"| server
   idb -.->|"opt-in upload<br/>browser → storage"| copy
   copy -.->|"file missing on a device"| other
@@ -1589,6 +1616,43 @@ one toast per model (not after a cancelled download). Test ids: `model-import-di
 E2E/dev hook (same gating as `window.__artikin`): `window.__artikinModelImport.status(id)` /
 `.asset(id)` / `.cloud()`. Development-only harness: `/dev/model-import` (`notFound()` in production
 builds).
+
+#### Static models (ADR-074) — `src/lib/model-import/static-model.ts`, `src/features/editor/model-import/static/` *(implemented — S8; owner decision 2026-12-02)*
+
+Files that can't become a posable figure — no skeleton, or bone names nothing recognises (e.g. a model
+frozen in a pose) — can still be added as **static models**: shown as they are, placed, turned,
+scaled, lit and locked, but never posed. They are the scene's `props` collection (scene v2, §8), up
+to 8, with the figures' model reference; the file resolves like a figure's (this device → the
+account copy → missing) and follows the same privacy rules (opt-in account copy, ADR-073; no
+thumbnail, ADR-052).
+
+| Part | Module | Behaviour |
+|---|---|---|
+| Loading | `static/load-static-model.ts`, `bake.ts`, `pipeline.ts` | `parseModelFile` (shared with figures: same 200 MB limit, memory-only loading and error mapping) → `prepareStaticScene`: lights and cameras removed; skinned meshes **baked** into plain meshes in the pose stored in the file (positions with `getVertexPosition`, normals and tangents with the weight-blended bone matrices), so nothing is skinned at run time; shadows cast and received; grounded and centred (bounding-box bottom centre at the origin). VRMs go through the VRM plugin and its normalized rig is dropped. Nothing to show → `NO_GEOMETRY` ("This file has no visible shapes, so there is nothing to show. Export the model with its meshes, then import it again."). `importStaticModelFile`, `ensureStaticModelLoaded` and `cancelStaticModelDownload` follow the figure path under the status key `static:<id>`; the IndexedDB record gets `usage: "static"` (optional field, so older records stay valid; a file already stored as a figure model stays one, and importing a static-only file as a figure clears it) |
+| Assets | `static/static-assets.ts` | One template per file, cloned per static model; released 10 s after no model uses it |
+| Size | `static-model.ts` (pure) | `size` = the file's bounding box in its units. First scale (`initialPropScale`): meters when the largest side is 5 cm–20 m; else the centimetre or millimetre factor whose shown height is closest to 1.7 m; else fitted to 1.7 m. The panel's reference is the **height**, or the largest horizontal side for flat models (height < 5 % of the largest side) — labelled "Height" or "Size"; replacing the file keeps it (`setPropModel`) |
+| Rendering | `static/static-models.tsx` | Mounted in `EditorCanvas` after the figures: the model with its own materials, at `position`, `rotation` (YXZ) and `scale`. While its file isn't loaded, a wireframe box of its size (a helper, hidden in exports) with a label — name and "Loading…", "Downloading from your account… N%", "Not on this device" or "Couldn't load" — and an invisible box to pick it. The label (drei `Html`) mounts once R3F has connected its event source (an earlier one moves and stays empty, seen with React 19.3) and sits under the editor's overlays (z-index 0). The selected model gets an orange box |
+| Picking | `static/prop-picking.ts` | R3F raycasts interactive objects on every pointer move, and a heavy file can have hundreds of thousands of triangles: a model's meshes answer only while a press, release or click is being dispatched (a window capture listener arms picking, a bubble listener — or a timer, when a handler stopped the event — disarms it). Exact hits, no hover highlight; other raycasts (hover, the test hook's occlusion check) never meet static models |
+| Gestures | `static/static-models.tsx` | A click selects (any tool); on a locked model it shows why instead ("Pose locked — unlock to edit" or "This model is locked — unlock it to edit"). Move tool: a drag moves it on the floor, with Shift up and down on a vertical plane facing the view (never below the floor); the floor ring around the selected model turns it (Ctrl/Cmd snaps to 15°); one undo step per drag. F doesn't frame static models in v1 (`framing.ts`) |
+| Store | `store/editor-store.ts`, `guards.ts` (S2's, cross-edits) | `addProp` (refused while the pose is locked or at 8; a free floor spot like figures; selected), `duplicateProp`, `removeProp`, `renameProp`, `setPropVisible`, `setPropLocked` (not an undo step, like figure locks), `setPropTransform` (rounded, angles wrapped, scale clamped), `dropPropToFloor(id, lowest?)` (the exact lowest vertex from `lowestPointOf` when the file is loaded, else the turned bounding box), `setPropModel(id, ref, size)`. `canEditProp` = not pose-locked and not locked itself: **the pose lock — and so L — freezes static models**, each also has its own lock, and locking deselects like a figure (the outliner can still select it, to show why). Delete/Backspace and Ctrl/Cmd+D work on the selection. Presets, mirror, IK and the assistant act on figures only |
+| UI | `model-import-dialog.tsx`, `local-models-dialog.tsx`, `add-figure-import-entry.tsx`, `static/prop-panel.tsx`, `model-import-root.tsx`; S2's `outliner.tsx`, `properties-panel.tsx`, `status-bar.tsx` | After `NO_SKELETON` or `UNSUPPORTED_RIG` the import dialog offers "Import as a static model" ("You can still import it as a static model. It keeps the pose it has in the file: you can place, turn and scale it, light it and lock it, but not pose it."; needs the rights checkbox). The dialog's static mode, "Import a static model", opens from Add figure → "Import a static model…" and from a model's Replace / Re-import. Saved models: "Add" for files imported as static models, an icon button "Add … as a static model" next to Use for the others. Outliner group "Models n/8" (only when there is one). Properties: name; model file (states and actions as for figures); Size (logarithmic slider + field); Placement X/Y/Z + Drop to floor; Rotation Turn / Tilt / Roll; Hide, Lock, Duplicate, Delete. The status bar names the model; with Move, "Drag the model across the floor (Shift: up and down) · drag the floor ring to turn it". A missing file raises one toast per file: "“file” isn't on this device[ or in your account] — a box shows where it stands." |
+
+Test ids: `model-import-static-offer`, `model-import-static`, `add-figure-import-static`,
+`local-model-add-static`, `outliner-props` (rows `outliner-item` with `data-kind="prop"`),
+`static-model-placeholder` (`data-prop-id`, `data-state`), `prop-panel`, `prop-name-input`,
+`prop-model-section`, `prop-model-name`, `prop-model-downloading`, `prop-model-download-progress`,
+`prop-model-download-cancel`, `prop-model-missing` (`data-in-account`), `prop-model-download`,
+`prop-model-reimport`, `prop-model-error`, `prop-model-download-retry`, `prop-model-uploading`,
+`prop-model-upload-progress`, `prop-model-upload-failed`, `prop-model-upload-retry`,
+`prop-model-keep`, `prop-model-in-account`, `prop-model-replace`, `prop-size-slider`,
+`prop-size-input`, `prop-position-x|y|z`, `prop-drop-to-floor`, `prop-rotation-y|x|z` (+ `-input`),
+`prop-visibility`, `prop-lock`, `prop-duplicate`, `prop-delete`; scene objects `static-model`
+(`userData.artikinPropId`) and `prop-turn-ring`. Hook: `window.__artikinModelImport.staticStatus(id)`
+/ `.staticAsset(id)` → `{ format, size, triangles }`. Tests: `static-model.test.ts`,
+`load-static-model.test.ts`, `lowest-point.test.ts`, `prop-picking.test.tsx`,
+`prop-panel.test.tsx`, `prop-actions.test.ts`, the static blocks of `pipeline.test.ts` and
+`model-import-ui.test.tsx`, `outliner.test.tsx`, `scene.test.ts` (v2), the downgrade cases of
+`workspaces.test.ts` and the guest-draft tests; E2E `static-models.spec.ts` (STM-01…04).
 
 #### Account copy — server half (ADR-073) — `src/server/model-cloud/`, `src/app/api/models/**` *(implemented — S3)*
 
@@ -2103,8 +2167,9 @@ interface EditorState {
 |---|---|
 | Guest (`/editor`) | Draft in `localStorage["artikin:draft:v1"]`, written 1 s after the last change once the pointer is released (≤ 10 s during a long drag), only when it differs from the stored draft; restored with `parseScene` (+ ROM clamp). |
 | Cloud (`/editor/[id]`) | Server page loads the workspace (ownership checked) → initial store. Autosave (ADR-058): 3 s after the last change (max wait 30 s; a due save waits while a pointer is held) → `PATCH /api/workspaces/:id { scene, baseUpdatedAt }` (+ a ready `thumbnail`). Camera-only changes ride along with the next save, or go out on `Ctrl/Cmd+S`, when the tab is hidden/closed or after 60 s without changes. `Ctrl/Cmd+S` saves immediately. |
-| Thumbnails | Only after scene-content changes, at most every 120 s, made when the scene is still (1.5 s, no drag): 320 × 200 WebP (JPEG fallback) ≤ 25 KB target. Ride along with the next save; alone only after 30 s without changes or when the editor closes; never when unchanged. |
+| Thumbnails | Only after scene-content changes, at most every 120 s, made when the scene is still (1.5 s, no drag): 320 × 200 WebP (JPEG fallback) ≤ 25 KB target. Ride along with the next save; alone only after 30 s without changes or when the editor closes; never when unchanged. None while a figure shows an imported model or the scene has a static model (`thumbnailsAllowed`, ADR-052, ADR-074). |
 | Conflict | `409 CONFLICT` → dialog: *Reload latest* or *Overwrite with mine* (PATCH without `baseUpdatedAt`). |
+| Newer versions (scene v2, ADR-074) | A tab still running an older bundle (open across a deploy) never drops what a newer one saved: the server refuses its save, *Overwrite with mine* included, when it would drop collections added since (§12 — the editor shows the server's message, a reload fixes it); its guest-draft writes are refused while the stored draft is newer (`tryWriteGuestDraft` → `"newer-version"`, with its own notice); and a draft or scene of a newer version is never loaded over the current one: the editor asks for a reload. Navigations after a deploy load the new bundle (Next.js does a full page load when the build changes). |
 | Offline / errors | Exponential backoff retries; status shows *Offline*/*Error*; `beforeunload` guard while scene changes are unsaved. |
 | Guest → cloud | After sign-in: `POST /api/workspaces { scene: draft }` → navigate to `/editor/<id>` → clear draft. At the limit (`409 WORKSPACE_LIMIT_REACHED`) → dialog to replace an existing workspace (PATCH its scene) or cancel. |
 
@@ -2267,6 +2332,17 @@ session.
   image (`workspaceThumbnailPath(id, updatedAt)` = `/api/workspaces/:id/thumbnail?v=<updatedAt in ms>`)
   or `null` — responses never inline the image (FT-04, ADR-057); `PATCH` bodies still send it as a
   `data:` URL.
+- **Saves from an older scene version (ADR-074):** a `PATCH` whose `scene.version` is older than
+  `SCENE_VERSION` can't drop the collections added since (§8, `collectionsAddedSince`): the same
+  `UPDATE` also requires them to be empty in the stored scene
+  (`jsonb_array_length(coalesce(scene -> 'props', '[]')) = 0`), so a save racing a newer tab can't slip
+  through. When it matches nothing: not found → `404`; it would drop something
+  (`droppedByOlderVersion`) → `400 VALIDATION_ERROR` "This workspace now has static models, which this
+  page can't show. Reload the page to keep editing; your latest changes in this tab weren't saved."
+  (`path: "scene.version"`; an older page shows a rejected save's message as it is); else
+  `409 CONFLICT`. With or without `baseUpdatedAt`, so *Overwrite with mine* and the guest → cloud
+  import's *replace* (a `PATCH`) too. `POST` creates new rows and duplicating copies the stored scene
+  inside the database, so neither needs it.
 - Error body: `{ "error": { "code": "WORKSPACE_LIMIT_REACHED", "message": "…", "details"?: {…} } }`.
   Codes: `UNAUTHORIZED`, `NOT_FOUND`, `VALIDATION_ERROR`, `PAYLOAD_TOO_LARGE`,
   `WORKSPACE_LIMIT_REACHED`, `PRESET_LIMIT_REACHED`, `CONFLICT`, `INTERNAL`, `FORBIDDEN`, the
@@ -2737,7 +2813,7 @@ flowchart TB
 | 049 | **HSTS in production builds:** `Strict-Transport-Security: max-age=63072000; includeSubDomains` on every response when `next.config.ts` is evaluated with `NODE_ENV=production` (`next build` / `next start`); `next dev` does not send it; no `preload` | S6 final QA. Two years is the usual recommendation; `preload` would be a hard-to-undo commitment for a domain the owner has not chosen yet. Browsers ignore HSTS on plain-HTTP responses, so local `npm run start` and E2E on `http://localhost` are unaffected | Accepted (Supervisor, S1) |
 | 050 | **PGlite only without `DATABASE_URL`:** all PGlite imports live in `src/lib/db/pglite.ts`, which `client.ts` loads through a conditional top-level `await import("./pglite")` (no `DATABASE_URL`, no `VERCEL=1`); with `VERCEL=1`, `next.config.ts` adds `outputFileTracingExcludes` for `node_modules/@electric-sql/pglite/**` and Turbopack's `<distDir>/node_modules/@electric-sql/pglite-*` link | Turbopack traced the whole package (187 files, incl. WASM and extension archives) into all 8 database functions although production never uses it (S6 Q-06). Static imports would crash at module load once the files are excluded (`drizzle-orm/pglite` imports the package at its top level), hence the dynamic import; the exclusion is Vercel-only because a local `npm run start` without `DATABASE_URL` runs on PGlite. Turbopack applies the option natively (Next's JS trace step is skipped for Turbopack). Verified: Vercel-mode build → 2.6–3.3 MB traced per database function instead of 22.0–22.6 MB, 0 package files; a module-resolution probe saw no `@electric-sql` module in a production server with `VERCEL=1` + `DATABASE_URL`, and saw PGlite load without them | Accepted (Supervisor, S1) |
 | 051 | Dark theme **`--destructive: oklch(0.835 0.09 22)`** (#feb2af), one pale red for destructive text and tints (`text-destructive` on `bg-destructive/10…/30`); the light-theme token is unchanged (the app forces dark) | WCAG AA 4.5:1 for destructive text on every surface: the former `oklch(0.704 0.191 22.216)` (#ff6467) gave 4.24:1 on a resting dialog-footer button (S6 a11y) and ≈ 3.5:1 hovered. Measured in Chromium on the production build: hovered alert-dialog button 4.72:1 (worst case), resting 6.07:1, destructive menu item 10.42:1 / highlighted 6.66:1, auth error box 8.58:1, field error 10.42:1. Changing the shared token keeps shadcn's generated components untouched; toasts use popover colours (no `richColors`) | Accepted (Supervisor, S1) |
-| 052 | **Imported models stay on the device** (PROJECT §18, v1.1): the scene stores only `model { source: "local", id: SHA-256, name, format }`; the file lives in the browser's IndexedDB (`artikin-models`), is never uploaded, and `parseScene` strips any other key inside `model`. Nothing rendered from it is uploaded either: no workspace thumbnail is sent while any figure has `model` set (local PNG export stays allowed). A device without the file shows the procedural mannequin (pose kept, missing-file notice, re-import); the model's measured proportions are merged into the figure at assignment so that fallback has roughly the model's size. **Note 2026-12-02 (owner request, ADR-073):** signed-in users may keep an opt-in private copy of the file in their account, so a device without it downloads that copy (verified against the SHA-256 id) instead of showing the mannequin; the file is the only thing uploaded, only on that choice (models imported before are uploaded only on "Keep in my account"); the scene still keeps only the reference and the no-thumbnail rule stays | Owner's compliance rule (no third-party content on servers, no uploads) and the copyright policy (PROJECT §15: users import only models they have rights to, privately); the content hash makes the same file resolve on every device without any server; cloud workspaces and guest drafts need no schema bump (additive field) | Accepted (Supervisor, S8) |
+| 052 | **Imported models stay on the device** (PROJECT §18, v1.1): the scene stores only `model { source: "local", id: SHA-256, name, format }`; the file lives in the browser's IndexedDB (`artikin-models`), is never uploaded, and `parseScene` strips any other key inside `model`. Nothing rendered from it is uploaded either: no workspace thumbnail is sent while any figure has `model` set (local PNG export stays allowed). A device without the file shows the procedural mannequin (pose kept, missing-file notice, re-import); the model's measured proportions are merged into the figure at assignment so that fallback has roughly the model's size. **Note 2026-12-02 (owner request, ADR-073):** signed-in users may keep an opt-in private copy of the file in their account, so a device without it downloads that copy (verified against the SHA-256 id) instead of showing the mannequin; the file is the only thing uploaded, only on that choice (models imported before are uploaded only on "Keep in my account"); the scene still keeps only the reference and the no-thumbnail rule stays. **Note 2026-12-02 (ADR-074):** static models follow the same rules — the scene keeps only the reference, their file resolves this device → account copy → missing (a box shows where the model stands), and no thumbnail is sent while a scene has one | Owner's compliance rule (no third-party content on servers, no uploads) and the copyright policy (PROJECT §15: users import only models they have rights to, privately); the content hash makes the same file resolve on every device without any server; cloud workspaces and guest drafts need no schema bump (additive field) | Accepted (Supervisor, S8) |
 | 053 | **Retargeting with world-space rest deltas onto the model's raw bones** (`lib/model-import/analysis.ts`, `retarget.ts`) — not three-vrm's normalized rig: per mapped bone a rest delta N (model rest pose → Artikin's neutral pose; arms down with palms to the thighs, straight fingers, thumb rest direction, feet forward; torso/head keep the model's posture), an exact Artikin `SkeletonLayout` measured on the model, and node rotation = (A·A0⁻¹)·N·R0. Missing optional bones get zero-length (neck, shoulder), folded (chest → spine node) or synthesised (fingers, toes) joints | One code path for VRM 1.0, VRM 0.x and Mixamo-style GLB (any rest pose, unit, facing or bone-frame convention); the semantic pose, ROM limits, presets, mirror and undo stay the only source of truth; FK/IK/grounding/picking use the model's real joints, so handles sit on the visible model (verified: joints equal Artikin FK within 1e-6 m) | Accepted (S8) |
 | 054 | **Model files are parsed from memory only and can never trigger a download**: external `uri`s refused before parsing, a loading manager that allows only `blob:`/`data:` URLs, Draco and KTX2 refused (their decoders would be fetched), meshopt supported with three's bundled decoder; three-vrm and the glTF loader load on demand (dynamic import). **Note 2026-11-30 (owner request):** files up to 200 MB (50 MB before); one read of the file handed to the loader, stored as a slice of the picked file, storage estimate before loading, `persist()` after storing, a large-file note above 50 MB and an `OUT_OF_MEMORY` error (§9.11 "Memory and large files") | Owner's rule (no network use beyond npm/fonts; nothing may leave or enter the machine for a model) and the free-tier/performance budget (the editor's initial bundle does not grow); files from any tool export embedded resources as GLB/VRM. The limit only guards the user's own device (files never reach the servers), so it follows what browsers can hold: the pipeline's copies were cut so the file's bytes cost about 2× in the renderer at peak; textures, which decode to several times their file size, remain the main cost | Accepted (S8) |
 | 055 | **Session cookie cache (5 min) and rate limiting only where it matters:** `session.cookieCache` (signed `session_data` cookie, Max-Age 300, no `refreshCache`); DB-backed rate limiting only on sign-in, sign-up and password/email endpoints (`RATE_LIMIT_RULES`, built-in limits kept, `"/**": false`); the browser client never refetches the session on focus | Free hosting (M4c): without the cache every page render, API call and session check read session + user (2 queries) and every `/api/auth/*` request read and wrote `rate_limit` (2 more). Measured: dashboard 12 → 1 query, sign-in → dashboard 20 → 6–9. Trade-offs: a revoked session stays usable for up to 5 minutes; Server Components cannot renew the cache, so after 5 idle minutes the next page render reads the session again (2 queries) until an API or auth response refreshes the cookie | Accepted (Supervisor, S3) |
@@ -2759,3 +2835,4 @@ flowchart TB
 | 071 | **Users' own Gemini key** (owner request 2026-11-30: "when the free quota runs out, users can enter their own Gemini key"): the key travels only in the `X-Artikin-AI-Key` request header and is used for that request's Gemini calls alone — never stored, logged or returned; only the configured chains' Gemini models run, with that key, never a site key; own-key requests skip the free counters and count against a separate per-user daily cap (`own-key:user:<id>`); a server-side key check lists Gemini's models with the key before the browser saves it (10 per user and hour); the browser keeps it in memory/`sessionStorage`, or `localStorage` only on request, and forgets it on **Remove key** and sign-out | The free quota is shared by every user of the site, so letting users bring their own quota keeps the assistant useful without raising the site's costs or limits. A header per request means the server holds no secret of the user's (no database, cookie or cache to leak, rotate or delete); restricting the request to Gemini models keeps the user's key with the provider they signed up for and the site's keys out of reach; the separate cap still protects the Vercel functions. Checking with a model list costs the user nothing and catches typos before a message fails; the hourly limit keeps the check from being a key-testing oracle. Session storage by default limits exposure on shared devices. The same guardrails and region gate apply to every request | Accepted (S5; owner request via the supervisor) |
 | 072 | **Humanoid bones of plain GLB rigs by naming convention** (owner question 2026-12-02: a GLB failed with all 15 required bones "missing"; low-risk part assigned by the supervisor): nine conventions described by their patterns (`lib/model-import/name-conventions.ts`) each read every node name; numbered chains (`spine_01…05`, `Bip001 Spine…`, `DEF-spine.00N` from the hips), finger numbering from 0 or 1 and the meaning of "Leg" are decided per file; an exporter suffix (`_01`, `.001`) is stripped only after the name as written fails, and `.L.001` deform segments never; skin joints beat same-named other nodes; the first convention, in a fixed order from specific to generic, that names all 15 required bones wins, else the best partial one feeds the error. Errors split into `NO_SKELETON` (no skin joints) and `UNSUPPORTED_RIG`, which quotes the bone count, up to 8 of the file's bone names and the missing bones, with neutral fix-it copy (rename to common humanoid names, or export a VRM with a humanoid mapping) | Only exact Mixamo-style names mapped, so rigs from most other tools failed with every bone missing and no hint why. Reading the whole file per convention keeps each convention's numbers meaningful (`spine_01` is a chain link there, an exporter suffix elsewhere) and lets "Leg", `足` and thumb numbers be decided from their neighbours; requiring every word of a name to be known keeps twist, IK, helper and control nodes out without a fragile deny-list; the fixed order makes the choice deterministic, and the 15-bone requirement keeps a partial match in one convention from hiding a complete one in another. Inferring bones from the hierarchy was left out (not robust without the user confirming it; a manual mapping step is the follow-up). Mixamo and VRM mappings are unchanged | Accepted (S8) |
 | 073 | **Model cloud library: a private, per-account copy of imported models** (owner request 2026-12-02: "wherever I import a model, it must show when I open the workspace on another device"; amends ADR-052's "never uploaded"): signed-in users may keep an opt-in copy of an imported file in a **private** Vercel Blob store at `models/<user id>/<sha256>.glb`; scenes keep the same `model { source: "local", id, … }` reference (no schema bump), ADR-052's no-thumbnail rule stays and guests can't sync. The bytes go straight between the browser and the store through presigned URLs minted by the server from cached store-wide delegation tokens (one `PUT` per file up to 200 MB, capped at the declared size, never overwriting; `GET` valid 2 min), described by a provider-neutral contract (`{ method, url, headers, expiresAt }`); the server only checks sizes (the client verifies SHA-256 = id) and keeps `user_model` plus monthly `model_usage` counters: 5 models and 400 MB per account, 900 MB for the site, 20 / 200 uploads and 3 / 8 GB of downloads per month, an optional email allowlist (only emails of accounts that already exist), `0` switches a kind off. Because an upload instruction can't be revoked, its row keeps counting until the instruction can no longer store a file (expiry + 30 min): a deleted model stays as a hidden `deleted` row and a `422` keeps the reservation, while another size for the same model is refused (`409 MODEL_SIZE_CONFLICT`); the lazy cleanup then removes rows and files. Each reservation gets at most 10 completes, each a storage `head` (`429 MODEL_COMPLETE_LIMIT_REACHED`). A single-use ticket (15 min) lets a download fall back once to a stream through a function. A local adapter (signed same-origin links; files published with a hard link, so a parallel upload gets `409`) serves development and E2E; `MODEL_STORAGE=auto` uses Blob only in a production build on Vercel, so no other path loads the SDK. S6's QA pass (QA_REPORT §11: MC-1 bytes stored through a link that outlived its reservation, MC-2 allowlist wording, MC-3 a 15-minute `GET`, MC-4 the parallel-upload race, MC-5 unbounded `head` calls) is folded in | The owner wants imported models to follow the account. Vercel Functions take at most 4.5 MB per request, so files must bypass them; Blob comes with the existing Hobby plan (no new account, the owner only connects a store), and private access keeps files reachable only through URLs minted for their owner. The caps sit below Hobby's included 1 GB-month of storage, 2,000 advanced operations and 10 GB of transfer, because exceeding them blocks the store for 30 days; one `PUT` per file avoids multipart parts each counting as an operation, and cached delegation tokens make presigning free. The content hash keeps one file per account and model and lets the client verify what it downloaded. Risks: the browser's CORS preflight for the direct `PUT` was verified on 2026-12-02 (an anonymous `OPTIONS` to the Blob API's upload URL from the production origin, without a token or a store: `200`, `Access-Control-Allow-Origin: *`, methods `PUT,OPTIONS,POST,DELETE`, all seven instruction headers allowed); with a wildcard origin the `PUT` must go **without credentials** (no cookies — the default of `XMLHttpRequest` and of `fetch` for another origin, as S8's client sends it). The signed upload itself is checked by the owner's first real upload (a refused upload leaves the local import working and the editor reports it). The private store's CDN answer to a direct browser `GET` wasn't checked; the fallback stream covers it. The SDK shows no single-request cap below 200 MB (its README: client uploads up to 5 TB), but the service's real limit is unverified. A presigned `GET` can be fetched more than once in its 2 minutes while the budget counts one download; the allowlist limits who can do that. A model deleted within about an hour of its last upload instruction keeps counting until then (the limit message says how long); an upload still running 30 minutes after its instruction expired could land after the cleanup, uncounted — at most one file per monthly upload. Sign-up doesn't verify emails, so an allowlisted address nobody registered yet could be claimed; listing only existing accounts closes that (emails are unique and can't be changed in Artikin) | Accepted (S3 server, S8 client; supervisor) |
+| 074 | **Static models: files that can't be posed, shown as they are** (owner decision 2026-12-02 approving "LookUp-type" imports — models frozen in a pose; option (c) of the supervisor's brief): a separate scene collection `props` (scene **v2**; the 1 → 2 migration adds `[]`), up to 8, each `{ id, name, model, size, transform: { position, rotation, scale }, visible, locked }` — `model` the figures' reference, `size` the file's bounding box in its units, `position` the bottom centre, `rotation` YXZ degrees, one uniform `scale` shown as a height. The file loads as a grounded template with skins baked and lights and cameras dropped, and resolves like a figure's (this device → the account copy → missing: a box with its name in its place). The **pose lock** (so L) freezes static models, and each has its own lock; the Move tool drags them on the floor (Shift: up and down) and a floor ring turns them; picking happens only on presses, releases and clicks; no thumbnail while one is in the scene (ADR-052); presets, mirror, IK and the assistant never target them; F doesn't frame them in v1. A tab still running v1 can't drop them: its saves are refused with a reload message (§12) and its guest-draft writes too (§11) | Many files have no humanoid skeleton or a custom one, and artists still want them in a scene as references. A separate collection keeps the figure contract (pose, ROM, IK, presets) free of figures that can't pose; the version bump makes older pages refuse documents they can't hold rather than drop the models silently, and the server guard covers tabs opened before a deploy. Uniform scale keeps the model's proportions; YXZ is turn, then tilt and roll; the models belong to the composition, so the pose lock covers them. Raycasting a heavy mesh on every move would cost frames, hence picking on presses only — no hover highlight, and a figure behind a static model can still show its hover. The placeholder's label waits for R3F's event source (drei's `Html` mounted earlier stays empty with React 19.3) | Accepted (Supervisor, S8) |

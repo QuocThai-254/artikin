@@ -21,3 +21,15 @@ No third-party or character model is used, bundled or shown (PROJECT §15).
 | `08-exported-png.png` | The file produced by Export PNG (1×): helpers and highlights hidden | `export-submit` (S2) |
 | `09-missing-file-fallback.png` | Another browser profile without the files: both model figures show the mannequin with their pose kept, a notice and "Re-import the file…" | `figure-model-missing`, `figure-model-reimport` |
 | `10-saved-models.png` | "Saved models" list (this browser only): use or remove | `local-models-dialog`, `local-model-item`, `local-model-use`, `local-model-remove` |
+
+## Static models (ADR-074)
+
+Captured by `tests/e2e/editor/static-models.spec.ts` (STM-01, STM-03) with `E2E_VISUAL=1`, at
+1280 × 800, under the same conditions. The model is the generated humanoid exported without a
+skeleton (`generateHumanoidFile(…, { skeleton: false })`).
+
+| File | Shows | Test ids |
+|---|---|---|
+| `11-static-model-offer.png` | Import dialog after a file without a skeleton: the error says why it can't be posed, and the offer to import it as a static model | `model-import-error`, `model-import-static-offer`, `model-import-static` |
+| `12-static-model-placed.png` | The static model moved, turned and resized: Move tool, selection box, floor turn ring; its panel (placement, rotation, hide, lock, duplicate, delete); the status bar names it and the Shift hint | `prop-panel`, `prop-position-*`, `prop-rotation-*`, `prop-size-input`, `status-hint` |
+| `13-static-model-missing-file.png` | A workspace opened where the file isn't (not on this device, not in the account): a box with the model's name and "Not on this device" in its place, the notice and "Re-import the file…" | `static-model-placeholder`, `prop-model-missing`, `prop-model-reimport` |

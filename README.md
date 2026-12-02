@@ -250,8 +250,9 @@ compute hours) and their URLs in `BETTER_AUTH_TRUSTED_ORIGINS`.
 
 ### Model library: private copies of imported models (optional)
 
-Signed-in users can keep a **private copy** of the VRM/GLB models they import in their account, so
-a workspace shows the same model on every device ([ADR-073](docs/ARCHITECTURE.md), §9.11). The files
+Signed-in users can keep a **private copy** of the VRM/GLB models they import in their account (for
+figures and static models alike), so a workspace shows the same model on every device
+([ADR-073](docs/ARCHITECTURE.md), §9.11). The files
 go to a **private Vercel Blob store** — part of the Hobby plan, no new account — straight from the
 browser; only the account that uploaded a file can download it. Without a store the feature is off
 and invisible: models stay on the device they were imported on, as before. Menu names below couldn't
