@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { createDefaultScene } from "@/lib/scene";
+import { SCENE_VERSION, createDefaultScene } from "@/lib/scene";
 
 import { createEditorStore } from "../store/editor-store";
 import {
@@ -114,6 +114,27 @@ describe("guest draft", () => {
     expect(tryWriteGuestDraft(createDefaultScene(), storage)).toEqual({ ok: false, reason: "locked" });
 
     startGuestDraftAutosave(store, { storage, eventTarget: null })();
+    expect(tryWriteGuestDraft(createDefaultScene(), storage)).toEqual({ ok: true });
+  });
+
+  it("never overwrites a draft saved by a newer version of the app (ADR-074)", () => {
+    const newer = JSON.stringify({ ...createDefaultScene(), version: SCENE_VERSION + 1 });
+    storage.setItem(GUEST_DRAFT_KEY, newer);
+    expect(loadGuestDraft(storage)).toMatchObject({ status: "invalid", code: "UNSUPPORTED_VERSION" });
+    expect(tryWriteGuestDraft(createDefaultScene(), storage)).toEqual({ ok: false, reason: "newer-version" });
+    expect(getGuestDraftWriteError()).toBe("newer-version");
+
+    vi.useFakeTimers();
+    const store = createEditorStore();
+    const stop = startGuestDraftAutosave(store, { storage, eventTarget: null });
+    store.getState().setEnvironment({ ambient: 0.6 });
+    vi.advanceTimersByTime(1_000);
+    expect(store.getState().persistence.status).toBe("error");
+    stop();
+    expect(storage.getItem(GUEST_DRAFT_KEY)).toBe(newer);
+
+    // Once the newer draft is gone (e.g. uploaded from that tab), this page keeps its draft again.
+    storage.removeItem(GUEST_DRAFT_KEY);
     expect(tryWriteGuestDraft(createDefaultScene(), storage)).toEqual({ ok: true });
   });
 

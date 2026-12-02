@@ -1,5 +1,11 @@
 import { MAX_SCENE_BYTES } from "@/lib/config";
-import { type SceneDocument, type SceneParseErrorCode, parseScene } from "@/lib/scene";
+import {
+  SCENE_VERSION,
+  type SceneDocument,
+  type SceneParseErrorCode,
+  parseScene,
+  rawSceneVersion,
+} from "@/lib/scene";
 
 import { type EditorStore, romPoseClampHook } from "../store/editor-store";
 import { BUSY_RECHECK_MS, trackPointerInteraction } from "./interaction";
@@ -12,7 +18,9 @@ import { fitsInBytes, sameCamera, sameValue } from "./scene-compare";
  * Hardening over the first version (S2's `lib/guest-draft.ts`, which now re-exports this module):
  * drafts are validated with `parseScene` (+ ROM clamp) on load, writes are debounced, storage
  * failures are classified (quota / too large / unavailable) for the UI, and after a successful
- * upload to the cloud the draft is cleared and further writes from that page are ignored.
+ * upload to the cloud the draft is cleared and further writes from that page are ignored. A draft
+ * saved by a newer version of the app (another tab, after a deploy) is never overwritten: that
+ * version's work would be lost (ADR-074).
  *
  * Interactions stay smooth (P-06): a store update costs two reference checks, and the draft is
  * serialized and written 1 s after the last change, once the pointer is released (at least every
@@ -25,7 +33,7 @@ export const GUEST_DRAFT_MAX_WAIT_MS = 10_000;
 
 export type DraftStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
-export type DraftWriteError = "quota" | "too-large" | "unavailable";
+export type DraftWriteError = "quota" | "too-large" | "unavailable" | "newer-version";
 
 export type DraftWriteResult = { ok: true } | { ok: false; reason: DraftWriteError | "locked" };
 
@@ -86,6 +94,18 @@ export function loadGuestDraft(storage: DraftStorage | null = browserStorage()):
   return parseGuestDraft(readGuestDraftText(storage));
 }
 
+/** Whether the stored draft was saved by a newer version of the app than this page runs. */
+function storedDraftIsNewer(storage: DraftStorage): boolean {
+  let text: string | null;
+  try {
+    text = storage.getItem(GUEST_DRAFT_KEY);
+  } catch {
+    return false;
+  }
+  const version = text ? rawSceneVersion(text) : null;
+  return version !== null && version > SCENE_VERSION;
+}
+
 export function tryWriteGuestDraft(doc: SceneDocument, storage: DraftStorage | null = browserStorage()): DraftWriteResult {
   if (writesLocked) return { ok: false, reason: "locked" };
   const fail = (reason: DraftWriteError): DraftWriteResult => {
@@ -93,6 +113,7 @@ export function tryWriteGuestDraft(doc: SceneDocument, storage: DraftStorage | n
     return { ok: false, reason };
   };
   if (!storage) return fail("unavailable");
+  if (storedDraftIsNewer(storage)) return fail("newer-version");
   let json: string;
   try {
     json = JSON.stringify(doc);

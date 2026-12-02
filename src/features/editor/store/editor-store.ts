@@ -493,7 +493,8 @@ export function createEditorStore(init: { document?: unknown; persistence?: Part
           loadDocument: (input) => {
             const res = parseScene(input, { clampPose: romPoseClampHook });
             if (!res.ok) {
-              notify("Could not load the scene — it is invalid", "warning");
+              // A scene from a newer version of the app asks for a reload (ADR-074); anything else is invalid.
+              notify(res.error.code === "UNSUPPORTED_VERSION" ? res.error.message : "Could not load the scene — it is invalid", "warning");
               return false;
             }
             const { scene, camera } = splitDocument(res.scene);

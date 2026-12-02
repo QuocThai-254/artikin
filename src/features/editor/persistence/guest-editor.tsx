@@ -34,6 +34,8 @@ const DRAFT_ERRORS: Record<DraftWriteError, string> = {
   quota: "This browser's storage is full, so your draft isn't being kept. Save to cloud or export to keep your work.",
   unavailable: "This browser doesn't allow keeping the draft (storage is blocked). Save to cloud or export to keep your work.",
   "too-large": "This scene is too large to keep as a draft. Save to cloud or export to keep your work.",
+  "newer-version":
+    "A newer version of Artikin saved the draft in this browser, so this tab won't overwrite it. Reload the page to open that draft, or save to cloud or export to keep this scene.",
 };
 
 function showNotice({ tone, message }: GuestImportNotice) {
@@ -133,7 +135,13 @@ function watchDraft(store: EditorStore): () => void {
     text === null
       ? () => undefined
       : runWhenIdle(() => {
-          if (parseGuestDraft(text).status === "invalid") {
+          const draft = parseGuestDraft(text);
+          if (draft.status !== "invalid") return;
+          if (draft.code === "UNSUPPORTED_VERSION") {
+            toast.warning("Your draft was saved by a newer version of Artikin. Reload the page to open it; this tab won't change it.", {
+              id: "guest-draft-invalid",
+            });
+          } else {
             toast.warning("Your saved draft couldn't be restored, so a new scene was started.", { id: "guest-draft-invalid" });
           }
         }, 2_000);

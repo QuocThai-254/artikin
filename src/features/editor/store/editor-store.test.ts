@@ -351,6 +351,9 @@ describe("editor store", () => {
     expect(s().loadDocument(doc)).toBe(true);
     expect(s().scene.mannequins[0].pose).toEqual({ leftLowerLeg: [155, 0, 0], neck: [-40, 0, 0] });
     expect(s().loadDocument({ version: 99 })).toBe(false);
+    expect(s().notice?.message).toMatch(/newer version of Artikin.*Reload the page/);
+    expect(s().loadDocument({ ...doc, mannequins: "none" })).toBe(false);
+    expect(s().notice?.message).toBe("Could not load the scene — it is invalid");
     expect(s().scene.mannequins[0].pose.leftLowerLeg).toEqual([155, 0, 0]);
   });
 
