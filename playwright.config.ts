@@ -101,6 +101,8 @@ export default defineConfig({
           // existing .next-e2e build must have been made with it too.
           NEXT_PUBLIC_E2E: "1",
           NEXT_TELEMETRY_DISABLED: "1",
+          // Model cloud library on the local adapter (ADR-073): files under .data/model-blobs.
+          MODEL_STORAGE: "local",
         },
       }
     : undefined,
