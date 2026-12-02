@@ -1,6 +1,6 @@
 "use client";
 
-import { CloudDownload, CloudOff, CloudUpload, Loader2, Trash2 } from "lucide-react";
+import { CloudDownload, CloudOff, CloudUpload, Loader2, Shapes, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 
@@ -30,7 +30,14 @@ import {
   useCloudLibrary,
 } from "./cloud-state";
 import { getModelStatus, useModelStatus } from "./model-status";
-import { ensureModelLoaded, getModelLibrary, removeModelFromDevice } from "./pipeline";
+import {
+  ensureModelLoaded,
+  ensureStaticModelLoaded,
+  getModelLibrary,
+  removeModelFromDevice,
+} from "./pipeline";
+import { addStaticModel } from "./static/static-actions";
+import { getStaticModelAsset, staticStatusKey } from "./static/static-assets";
 import { modelImportUi, useModelImportUi } from "./ui-state";
 
 /** Saved models — on this device and, when signed in, in the account: use, download, keep, remove. */
@@ -62,6 +69,8 @@ interface SavedModel {
   date: string;
   onDevice: boolean;
   inAccount: boolean;
+  /** Imported as a static model (ADR-074): offered as one, not for a figure. */
+  staticOnly: boolean;
 }
 
 function mergeModels(
@@ -78,6 +87,7 @@ function mergeModels(
       date: m.importedAt,
       onDevice: true,
       inAccount: false,
+      staticOnly: m.usage === "static",
     });
   }
   for (const m of Object.values(account)) {
@@ -92,12 +102,22 @@ function mergeModels(
         date: m.createdAt,
         onDevice: false,
         inAccount: true,
+        staticOnly: false,
       });
   }
   return [...byId.values()].sort((a, b) => b.date.localeCompare(a.date));
 }
 
 type Confirm = { id: string; kind: "device" | "account" } | null;
+
+/** What scenes show where the file is missing: figures the mannequin, static models a box. */
+function missingLook(model: SavedModel): string {
+  return model.staticOnly
+    ? "static models using it show a box in their place"
+    : "figures using it show the mannequin, and static models a box";
+}
+
+const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
 /** Dialog body; mounted per opening (reads the lists once, fresh state every time). */
 function LocalModelsList({ mannequinId }: { mannequinId: string | null }) {
@@ -200,6 +220,33 @@ function LocalModelsList({ mannequinId }: { mannequinId: string | null }) {
       "The model could not be downloaded.",
     );
 
+  /** Adds a static model showing the file (ADR-074); the store explains a full or locked scene. */
+  const addStatic = (model: SavedModel) =>
+    run(
+      model,
+      async () => {
+        await ensureStaticModelLoaded(model.id);
+        if (!model.onDevice) setReload((n) => n + 1);
+        const asset = getStaticModelAsset(model.id);
+        if (!asset) {
+          const status = getModelStatus(staticStatusKey(model.id));
+          throw new Error(
+            status?.state === "missing"
+              ? "The download was cancelled."
+              : (status?.message ?? "The model could not be loaded."),
+          );
+        }
+        const ref = {
+          source: "local" as const,
+          id: model.id,
+          name: model.name,
+          format: asset.format,
+        };
+        if (addStaticModel(store, ref, asset.size)) modelImportUi.getState().closeLibrary();
+      },
+      "The model could not be loaded.",
+    );
+
   const removeHere = (model: SavedModel) =>
     run(
       model,
@@ -220,7 +267,7 @@ function LocalModelsList({ mannequinId }: { mannequinId: string | null }) {
         toast.success(`“${model.name}” was deleted from your account.`, {
           description: model.onDevice
             ? "It stays on this device."
-            : "Other devices show the mannequin instead.",
+            : `On other devices ${missingLook(model)}.`,
         });
         setConfirm(null);
       },
@@ -232,7 +279,9 @@ function LocalModelsList({ mannequinId }: { mannequinId: string | null }) {
       <DialogHeader>
         <DialogTitle>Saved models</DialogTitle>
         <DialogDescription>
-          {targetName ? `Choose a model for “${targetName}”.` : "Choose a model for a new figure."}{" "}
+          {targetName
+            ? `Choose a model for “${targetName}”.`
+            : "Choose a model for a new figure, or add one as a static model."}{" "}
           {cloudOn
             ? "Models on this device and in your account."
             : "These files are stored only in this browser."}
@@ -266,6 +315,7 @@ function LocalModelsList({ mannequinId }: { mannequinId: string | null }) {
               confirm={confirm?.id === model.id ? confirm.kind : null}
               onConfirm={(kind) => setConfirm(kind ? { id: model.id, kind } : null)}
               onUse={() => void use(model)}
+              onAddStatic={() => void addStatic(model)}
               onDownload={() => void download(model)}
               onKeep={() => void keepModelInAccount(model.id)}
               onRemove={() => void removeHere(model)}
@@ -286,6 +336,7 @@ function SavedModelRow({
   confirm,
   onConfirm,
   onUse,
+  onAddStatic,
   onDownload,
   onKeep,
   onRemove,
@@ -298,6 +349,7 @@ function SavedModelRow({
   confirm: "device" | "account" | null;
   onConfirm: (kind: "device" | "account" | null) => void;
   onUse: () => void;
+  onAddStatic: () => void;
   onDownload: () => void;
   onKeep: () => void;
   onRemove: () => void;
@@ -396,10 +448,43 @@ function SavedModelRow({
             <Trash2 />
           </Button>
         )}
-        <Button size="sm" data-testid="local-model-use" disabled={busy} onClick={onUse}>
-          {working && confirm === null ? <Loader2 aria-hidden className="animate-spin" /> : null}
-          Use
-        </Button>
+        {model.staticOnly ? (
+          <Button
+            size="sm"
+            data-testid="local-model-add-static"
+            aria-label={`Add ${model.name} as a static model`}
+            title="Add as a static model"
+            disabled={busy}
+            onClick={onAddStatic}
+          >
+            {working && confirm === null ? (
+              <Loader2 aria-hidden className="animate-spin" />
+            ) : (
+              <Shapes />
+            )}
+            Add
+          </Button>
+        ) : (
+          <>
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              data-testid="local-model-add-static"
+              aria-label={`Add ${model.name} as a static model`}
+              title="Add as a static model"
+              disabled={busy}
+              onClick={onAddStatic}
+            >
+              <Shapes />
+            </Button>
+            <Button size="sm" data-testid="local-model-use" disabled={busy} onClick={onUse}>
+              {working && confirm === null ? (
+                <Loader2 aria-hidden className="animate-spin" />
+              ) : null}
+              Use
+            </Button>
+          </>
+        )}
       </div>
       {transfer && (
         <p data-testid="local-model-status" role="status" className="text-xs text-muted-foreground">
@@ -417,10 +502,10 @@ function SavedModelRow({
             {confirm === "device"
               ? model.inAccount && cloudOn
                 ? "Remove it from this device? The copy in your account stays."
-                : "Remove it from this device? Figures using it show the mannequin."
+                : `Remove it from this device? ${sentence(missingLook(model))}.`
               : model.onDevice
-                ? "Delete the copy in your account? It stays on this device; other devices show the mannequin."
-                : "Delete it from your account? Other devices show the mannequin instead."}
+                ? `Delete the copy in your account? It stays on this device; on other devices ${missingLook(model)}.`
+                : `Delete it from your account? On other devices ${missingLook(model)}.`}
           </span>
           <Button
             variant="ghost"

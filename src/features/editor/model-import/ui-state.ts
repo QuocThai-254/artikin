@@ -8,7 +8,11 @@ export type ImportTarget =
   /** Add a new figure that shows the model. */
   | { kind: "new-figure" }
   /** Show the model on an existing figure (replace / re-import). */
-  | { kind: "figure"; mannequinId: string };
+  | { kind: "figure"; mannequinId: string }
+  /** Add a new static model (ADR-074). */
+  | { kind: "new-static" }
+  /** Show another file on a static model (re-import / replace). */
+  | { kind: "static"; propId: string };
 
 interface ModelImportUiState {
   importTarget: ImportTarget | null;

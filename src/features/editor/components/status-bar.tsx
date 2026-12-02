@@ -6,13 +6,16 @@ import type { PosableBoneName } from "@/lib/mannequin/bones";
 import { DOF_INDEX, getBoneRom } from "@/lib/mannequin/rom";
 import { boneLabel } from "../lib/bone-labels";
 import { useEditor } from "../store/context";
-import { canEditPose, isMasterLocked, lockSummary } from "../store/guards";
+import { canEditPose, canEditProp, isMasterLocked, lockSummary } from "../store/guards";
 
 const TOOL_HINT: Record<string, string> = {
   rotate: "Click a body part, then drag a colored ring · sliders on the right for precise values",
   drag: "Pull a hand, foot or head handle · drag the hips handle to move the body with feet planted",
   move: "Drag a figure across the floor · drag the floor ring to turn it",
 };
+
+/** Move tool with a static model selected (ADR-074): Shift drags it up and down. */
+const PROP_MOVE_HINT = "Drag the model across the floor (Shift: up and down) · drag the floor ring to turn it";
 
 /** E.g. "Pose locked · lights and view still editable"; null when nothing is locked. */
 function lockHint(lock: { pose: boolean; lights: boolean; view: boolean }): string | null {
@@ -44,13 +47,15 @@ export function StatusBar() {
     if (sel.kind === "bone") return `${s.scene.mannequins.find((m) => m.id === sel.mannequinId)?.name ?? ""} · ${boneLabel(sel.bone)}`;
     if (sel.kind === "mannequin") return s.scene.mannequins.find((m) => m.id === sel.mannequinId)?.name ?? "";
     if (sel.kind === "light") return s.scene.lights.find((l) => l.id === sel.lightId)?.name ?? "";
+    if (sel.kind === "prop") return s.scene.props.find((p) => p.id === sel.propId)?.name ?? "";
     return "Nothing selected";
   });
   const locked = useEditor((s) => {
     const sel = s.selection;
+    if (sel.kind === "prop") return !canEditProp(s.scene, sel.propId);
     return (sel.kind === "bone" || sel.kind === "mannequin") && !canEditPose(s.scene, sel.mannequinId);
   });
-  const hint = lockHint(lock) ?? TOOL_HINT[tool];
+  const hint = lockHint(lock) ?? (tool === "move" && selection.kind === "prop" ? PROP_MOVE_HINT : TOOL_HINT[tool]);
   const lockText = lockSummary(lock);
 
   return (

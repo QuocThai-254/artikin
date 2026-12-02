@@ -9,20 +9,26 @@ import { cloudLibrary, ensureCloudLibrary, isCloudEnabled, resetCloudLibrary } f
 import { LocalModelsDialog } from "./local-models-dialog";
 import { ModelImportDialog } from "./model-import-dialog";
 import { getModelStatus, subscribeModelStatus } from "./model-status";
-import { ensureModelLoaded } from "./pipeline";
+import { ensureModelLoaded, ensureStaticModelLoaded } from "./pipeline";
+import { staticStatusKey } from "./static/static-assets";
 import { isModelImportDialogOpen } from "./ui-state";
 
 /**
  * Model import root (mount once inside the editor store provider): loads the models the scene
- * references — from this browser's storage, else from the signed-in user's account copy — tells the
- * user when one is missing (the figure shows the mannequin meanwhile), and hosts the import /
- * saved-models dialogs.
+ * references — figure models and static models' files (ADR-074) — from this browser's storage, else
+ * from the signed-in user's account copy, tells the user when one is missing (the figure shows the
+ * mannequin, a static model a box, meanwhile), and hosts the import / saved-models dialogs.
  */
 export function ModelImportRoot() {
   const refs = useEditor((s) => {
     const seen = new Map<string, string>();
     for (const m of s.scene.mannequins)
       if (m.model && !seen.has(m.model.id)) seen.set(m.model.id, m.model.name);
+    return JSON.stringify([...seen.entries()].sort());
+  });
+  const staticRefs = useEditor((s) => {
+    const seen = new Map<string, string>();
+    for (const p of s.scene.props) if (!seen.has(p.model.id)) seen.set(p.model.id, p.model.name);
     return JSON.stringify([...seen.entries()].sort());
   });
   const notified = useRef(new Set<string>());
@@ -61,6 +67,35 @@ export function ModelImportRoot() {
     check();
     return subscribeModelStatus(check);
   }, [refs, authHint]);
+
+  useEffect(() => {
+    // Static models' files (ADR-074): the same resolution, under their own status keys.
+    const entries = JSON.parse(staticRefs) as [string, string][];
+    if (entries.length && authHint === "in") void ensureCloudLibrary();
+    for (const [id] of entries) {
+      const status = getModelStatus(staticStatusKey(id));
+      if (status?.state === "missing" && status.inAccount) continue;
+      void ensureStaticModelLoaded(id);
+    }
+    const check = () => {
+      for (const [id, name] of entries) {
+        const key = staticStatusKey(id);
+        const status = getModelStatus(key);
+        if (status?.state !== "missing" || status.inAccount || notified.current.has(key)) continue;
+        notified.current.add(key);
+        const where = isCloudEnabled(cloudLibrary.getState())
+          ? "isn't on this device or in your account"
+          : "isn't on this device";
+        toast.warning(`“${name}” ${where} — a box shows where it stands.`, {
+          id: `model-missing-${key}`,
+          description:
+            "Its place and size are kept. Re-import the file from the model's properties to see it here.",
+        });
+      }
+    };
+    check();
+    return subscribeModelStatus(check);
+  }, [staticRefs, authHint]);
 
   useEffect(() => {
     // The editor's shortcuts (window, bubble phase) must not act behind these dialogs: Escape would

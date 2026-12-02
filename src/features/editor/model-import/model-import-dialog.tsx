@@ -1,6 +1,6 @@
 "use client";
 
-import { FileUp, Loader2, ShieldCheck } from "lucide-react";
+import { FileUp, Loader2, Shapes, ShieldCheck } from "lucide-react";
 import { type DragEvent, useEffect, useId, useRef, useState } from "react";
 import { toast } from "sonner";
 
@@ -13,6 +13,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { MAX_PROPS_PER_SCENE } from "@/lib/config";
 import {
   LARGE_MODEL_BYTES,
   MAX_MODEL_SIZE_LABEL,
@@ -32,10 +33,23 @@ import {
   setKeepCopyPreference,
   useCloudLibrary,
 } from "./cloud-state";
-import { IMPORT_STAGE_LABELS, type ImportStage, importModelFile } from "./pipeline";
+import {
+  IMPORT_STAGE_LABELS,
+  type ImportStage,
+  STATIC_IMPORT_STAGE_LABELS,
+  importModelFile,
+  importStaticModelFile,
+} from "./pipeline";
+import { addStaticModel, replacePropModel } from "./static/static-actions";
 import { type ImportTarget, modelImportUi, useModelImportUi } from "./ui-state";
 
 const STAGES: ImportStage[] = ["read", "check", "hash", "load", "store"];
+
+/** Errors that mean "can't be posed": the file can still be shown as a static model (ADR-074). */
+const UNPOSABLE_CODES = new Set(["NO_SKELETON", "UNSUPPORTED_RIG"]);
+
+export const STATIC_MODEL_SUMMARY =
+  "It keeps the pose it has in the file: you can place, turn and scale it, light it and lock it, but not pose it.";
 
 /** "Import your own model": file drop / picker, rights confirmation, progress and errors. */
 export function ModelImportDialog() {
@@ -73,6 +87,10 @@ function ImportForm({
   const [error, setError] = useState<{ code: string; message: string } | null>(null);
   const [dragging, setDragging] = useState(false);
   const [keepCopy, setKeepCopy] = useState(keepCopyPreference);
+  // Static model (ADR-074): asked for, or chosen after a file turned out not to be posable.
+  const [asStatic, setAsStatic] = useState(
+    target.kind === "new-static" || target.kind === "static",
+  );
   const inputRef = useRef<HTMLInputElement>(null);
   const rightsId = useId();
   const copyId = useId();
@@ -111,21 +129,26 @@ function ImportForm({
     choose(e.dataTransfer.files?.[0]);
   };
 
-  const submit = async () => {
+  const submit = async (staticModel = asStatic) => {
     if (!file || !rights || busy) return;
     setError(null);
     try {
+      if (staticModel) {
+        await submitStatic(file);
+        return;
+      }
       const { ref, asset } = await importModelFile(file, setStage);
-      if (target.kind === "new-figure") {
-        if (!addFigureWithModel(store, ref, asset.proportions))
+      if (target.kind === "figure") {
+        if (!applyModelToFigure(store, target.mannequinId, ref, asset.proportions)) {
           throw new ModelImportError(
             "LOAD_FAILED",
-            "The model was saved on this device, but no figure could be added (the scene is full).",
+            "The model was saved on this device, but the figure is locked.",
           );
-      } else if (!applyModelToFigure(store, target.mannequinId, ref, asset.proportions)) {
+        }
+      } else if (!addFigureWithModel(store, ref, asset.proportions)) {
         throw new ModelImportError(
           "LOAD_FAILED",
-          "The model was saved on this device, but the figure is locked.",
+          "The model was saved on this device, but no figure could be added (the scene is full).",
         );
       }
       const noFingers = asset.missingBones.some((b) => b.endsWith("IndexProximal"));
@@ -153,14 +176,55 @@ function ImportForm({
     }
   };
 
+  /** Imports the file as a static model: a new one, or the file of an existing one (re-import). */
+  const submitStatic = async (picked: File) => {
+    const { ref, asset } = await importStaticModelFile(picked, setStage);
+    if (target.kind === "static") {
+      if (!replacePropModel(store, target.propId, ref, asset.size)) {
+        throw new ModelImportError(
+          "LOAD_FAILED",
+          "The model was saved on this device, but this static model is locked.",
+        );
+      }
+    } else if (!addStaticModel(store, ref, asset.size)) {
+      throw new ModelImportError(
+        "LOAD_FAILED",
+        `The model was saved on this device, but no static model could be added: a scene holds up to ${MAX_PROPS_PER_SCENE}, and none can be added while the pose is locked.`,
+      );
+    }
+    if (uploadCopy) void keepModelInAccount(ref.id, picked);
+    const kept = uploadCopy
+      ? "a private copy is uploading to your account."
+      : "it stays on this device.";
+    toast.success(
+      target.kind === "static"
+        ? `“${ref.name}” is ready — ${kept}`
+        : `“${ref.name}” was added as a static model — ${kept}`,
+      { description: STATIC_MODEL_SUMMARY },
+    );
+    modelImportUi.getState().closeImport();
+  };
+
+  const labels = asStatic ? STATIC_IMPORT_STAGE_LABELS : IMPORT_STAGE_LABELS;
+
   return (
     <>
       <DialogHeader>
-        <DialogTitle>Import your own model</DialogTitle>
+        <DialogTitle>{asStatic ? "Import a static model" : "Import your own model"}</DialogTitle>
         <DialogDescription>
-          A VRM (1.0 or 0.x) or a GLB with a humanoid skeleton, up to {MAX_MODEL_SIZE_LABEL}. It
-          follows the figure&apos;s pose, presets and lights, and is stored
-          {cloudOn ? " in this browser." : " only in this browser."}
+          {asStatic ? (
+            <>
+              A GLB or VRM shown as it is, up to {MAX_MODEL_SIZE_LABEL}, with or without a skeleton.{" "}
+              {STATIC_MODEL_SUMMARY} It is stored
+              {cloudOn ? " in this browser." : " only in this browser."}
+            </>
+          ) : (
+            <>
+              A VRM (1.0 or 0.x) or a GLB with a humanoid skeleton, up to {MAX_MODEL_SIZE_LABEL}. It
+              follows the figure&apos;s pose, presets and lights, and is stored
+              {cloudOn ? " in this browser." : " only in this browser."}
+            </>
+          )}
         </DialogDescription>
       </DialogHeader>
 
@@ -288,7 +352,7 @@ function ImportForm({
                     {index < current ? "✓" : "·"}
                   </span>
                 )}
-                {IMPORT_STAGE_LABELS[s]}
+                {labels[s]}
               </div>
             );
           })}
@@ -306,6 +370,29 @@ function ImportForm({
         </p>
       )}
 
+      {error && !asStatic && !busy && file && UNPOSABLE_CODES.has(error.code) && (
+        <div
+          data-testid="model-import-static-offer"
+          className="flex flex-col gap-2 rounded-md border border-border bg-muted/40 px-3 py-2 text-sm"
+        >
+          <p>You can still import it as a static model. {STATIC_MODEL_SUMMARY}</p>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="self-start"
+            data-testid="model-import-static"
+            disabled={!rights}
+            onClick={() => {
+              setAsStatic(true);
+              void submit(true);
+            }}
+          >
+            <Shapes /> Import as a static model
+          </Button>
+        </div>
+      )}
+
       <p className="flex items-start gap-1.5 text-xs text-muted-foreground">
         <ShieldCheck aria-hidden className="mt-px size-3.5 shrink-0" />
         {cloudOn ? (
@@ -313,14 +400,16 @@ function ImportForm({
             Saved workspaces keep only a reference to the model. A private copy is stored in your
             account so the model opens on your other devices; no picture of it is uploaded, so
             workspace thumbnails aren&apos;t updated while a scene shows an imported model. Without
-            a copy, other devices show the mannequin until you import the same file there.
+            a copy, other devices show {asStatic ? "a box in its place" : "the mannequin"} until you
+            import the same file there.
           </span>
         ) : (
           <span>
             Saved workspaces keep only a reference to the model — neither the file nor any picture
             of it is uploaded, so workspace thumbnails aren&apos;t updated while a scene shows an
-            imported model. On another device the figure shows the mannequin until you import the
-            same file there.
+            imported model. On another device{" "}
+            {asStatic ? "a box shows where it stands" : "the figure shows the mannequin"} until you
+            import the same file there.
           </span>
         )}
       </p>

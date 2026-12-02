@@ -13,7 +13,8 @@ import { ensureCloudLibrary, resetCloudLibrary } from "./cloud-state";
 import { setModelStatus } from "./model-status";
 import { getModelLibrary, setModelLibrary } from "./pipeline";
 import { modelImportUi } from "./ui-state";
-import { FigureModelSection, ModelImportRoot } from "./ui";
+import { STATIC_MODEL_SUMMARY } from "./model-import-dialog";
+import { AddFigureImportEntry, FigureModelSection, ModelImportRoot } from "./ui";
 
 const MB = 1024 * 1024;
 
@@ -157,6 +158,99 @@ describe("model import UI", () => {
   });
 });
 
+describe("static models (ADR-074)", () => {
+  const statue = () => {
+    const { bytes, fileName } = generateHumanoidFile({ flavor: "mixamo" }, { skeleton: false });
+    return new File([bytes as Uint8Array<ArrayBuffer>], fileName);
+  };
+  const unknownRig = () => {
+    const { bytes, fileName } = generateHumanoidFile({ flavor: "mixamo", naming: "numbered" });
+    return new File([bytes as Uint8Array<ArrayBuffer>], fileName);
+  };
+  const renderEntries = () =>
+    render(
+      <EditorStoreProvider value={store}>
+        <AddFigureImportEntry />
+        <FigureModelSection mannequinId="fig_1" editable />
+        <ModelImportRoot />
+      </EditorStoreProvider>,
+    );
+
+  it(
+    "offers a file that can't be posed as a static model; the figure keeps its look",
+    { timeout: 30_000 },
+    async () => {
+      const user = userEvent.setup();
+      renderEntries();
+      await user.click(screen.getByTestId("figure-model-import"));
+      const file = statue();
+      await user.upload(await screen.findByTestId("model-import-file-input"), file);
+      await user.click(screen.getByTestId("model-import-rights"));
+      await user.click(screen.getByTestId("model-import-submit"));
+      expect(
+        await screen.findByTestId("model-import-error", {}, { timeout: 20_000 }),
+      ).toHaveAttribute("data-code", "NO_SKELETON");
+      const offer = screen.getByTestId("model-import-static-offer");
+      expect(offer).toHaveTextContent(STATIC_MODEL_SUMMARY);
+
+      await user.click(within(offer).getByRole("button", { name: "Import as a static model" }));
+      await waitFor(
+        () => expect(screen.queryByTestId("model-import-dialog")).not.toBeInTheDocument(),
+        { timeout: 25_000 },
+      );
+      const props = store.getState().scene.props;
+      expect(props).toEqual([
+        expect.objectContaining({
+          name: "artikin-test-humanoid-statue-t",
+          model: expect.objectContaining({ name: file.name, format: "glb" }),
+        }),
+      ]);
+      expect(store.getState().scene.mannequins[0].model).toBeUndefined();
+      expect(store.getState().selection).toEqual({ kind: "prop", propId: props[0]?.id });
+    },
+  );
+
+  it(
+    "imports one straight from Add figure, and adds it again from Saved models",
+    { timeout: 30_000 },
+    async () => {
+      const user = userEvent.setup();
+      renderEntries();
+      await user.click(screen.getByTestId("add-figure-import-static"));
+      const dialog = await screen.findByTestId("model-import-dialog");
+      expect(
+        within(dialog).getByRole("heading", { name: "Import a static model" }),
+      ).toBeInTheDocument();
+      await user.upload(screen.getByTestId("model-import-file-input"), unknownRig());
+      await user.click(screen.getByTestId("model-import-rights"));
+      await user.click(screen.getByTestId("model-import-submit"));
+      await waitFor(
+        () => expect(screen.queryByTestId("model-import-dialog")).not.toBeInTheDocument(),
+        { timeout: 25_000 },
+      );
+      expect(store.getState().scene.props).toHaveLength(1);
+      expect(store.getState().scene.mannequins[0].model).toBeUndefined();
+
+      act(() => modelImportUi.getState().openLibrary(null));
+      const row = await screen.findByTestId("local-model-item");
+      expect(within(row).queryByTestId("local-model-use")).not.toBeInTheDocument();
+      await user.click(within(row).getByRole("button", { name: /^Add .+ as a static model$/ }));
+      await waitFor(() => expect(store.getState().scene.props).toHaveLength(2));
+      expect(screen.queryByTestId("local-models-dialog")).not.toBeInTheDocument();
+      const [a, b] = store.getState().scene.props;
+      expect(b?.model).toEqual(a?.model);
+      expect(b?.transform.position).not.toEqual(a?.transform.position);
+    },
+  );
+
+  it("can't be added while the scene is full or the pose is locked", () => {
+    renderEntries();
+    const entry = screen.getByTestId("add-figure-import-static");
+    expect(entry).toBeEnabled();
+    act(() => store.getState().setLock({ pose: true }));
+    expect(entry).toBeDisabled();
+  });
+});
 describe("the account library (signed in; fetch and XMLHttpRequest mocked)", () => {
   let cloud: ReturnType<typeof createFakeCloud>;
 
@@ -295,7 +389,9 @@ describe("the account library (signed in; fetch and XMLHttpRequest mocked)", () 
     );
 
     await user.click(within(item(remoteId)).getByTestId("local-model-delete-account"));
-    expect(item(remoteId)).toHaveTextContent("Other devices show the mannequin instead.");
+    expect(item(remoteId)).toHaveTextContent(
+      "On other devices figures using it show the mannequin, and static models a box.",
+    );
     await user.click(within(item(remoteId)).getByTestId("local-model-delete-account-confirm"));
     await waitFor(() => expect(within(dialog).getAllByTestId("local-model-item")).toHaveLength(1));
     expect(cloud.models.has(remoteId)).toBe(false);

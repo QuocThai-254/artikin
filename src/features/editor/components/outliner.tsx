@@ -1,6 +1,6 @@
 "use client";
 
-import { Copy, Eye, EyeOff, Lightbulb, Lock, LockOpen, MoreHorizontal, Pencil, PersonStanding, Trash2 } from "lucide-react";
+import { Copy, Eye, EyeOff, Lightbulb, Lock, LockOpen, MoreHorizontal, Pencil, PersonStanding, Shapes, Trash2 } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
@@ -13,7 +13,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { MAX_LIGHTS_PER_SCENE, MAX_MANNEQUINS_PER_SCENE } from "@/lib/config";
+import { MAX_LIGHTS_PER_SCENE, MAX_MANNEQUINS_PER_SCENE, MAX_PROPS_PER_SCENE } from "@/lib/config";
 import { useEditor, useEditorStore } from "../store/context";
 import { SectionTitle } from "./fields";
 
@@ -52,7 +52,7 @@ function Row({
   onDelete,
 }: {
   id: string;
-  kind: "figure" | "light";
+  kind: "figure" | "light" | "prop";
   name: string;
   selected: boolean;
   visible: boolean;
@@ -66,7 +66,7 @@ function Row({
 }) {
   const [renaming, setRenaming] = useState(false);
   const pendingRename = useRef(false);
-  const Icon = kind === "figure" ? PersonStanding : Lightbulb;
+  const Icon = kind === "figure" ? PersonStanding : kind === "prop" ? Shapes : Lightbulb;
   return (
     <li
       data-testid="outliner-item"
@@ -177,6 +177,7 @@ export function Outliner() {
   // unrelated scene changes must not re-render the list.
   const figureKey = useEditor((s) => JSON.stringify(s.scene.mannequins.map((m) => [m.id, m.name, m.visible, m.locked])));
   const lightKey = useEditor((s) => JSON.stringify(s.scene.lights.map((l) => [l.id, l.name, l.visible])));
+  const propKey = useEditor((s) => JSON.stringify(s.scene.props.map((p) => [p.id, p.name, p.visible, p.locked])));
   const mannequins = useMemo(
     () => (JSON.parse(figureKey) as [string, string, boolean, boolean][]).map(([id, name, visible, locked]): FigureRow => ({ id, name, visible, locked })),
     [figureKey],
@@ -184,6 +185,10 @@ export function Outliner() {
   const lights = useMemo(
     () => (JSON.parse(lightKey) as [string, string, boolean][]).map(([id, name, visible]): LightRow => ({ id, name, visible })),
     [lightKey],
+  );
+  const props = useMemo(
+    () => (JSON.parse(propKey) as [string, string, boolean, boolean][]).map(([id, name, visible, locked]): FigureRow => ({ id, name, visible, locked })),
+    [propKey],
   );
   const selection = useEditor((s) => s.selection);
   const s = () => store.getState();
@@ -238,6 +243,32 @@ export function Outliner() {
               ))}
             </ul>
           </div>
+          {props.length > 0 && (
+            <div data-testid="outliner-props" className="flex flex-col gap-1.5">
+              <SectionTitle>
+                Models {props.length}/{MAX_PROPS_PER_SCENE}
+              </SectionTitle>
+              <ul className="flex flex-col gap-0.5">
+                {props.map((p) => (
+                  <Row
+                    key={p.id}
+                    id={p.id}
+                    kind="prop"
+                    name={p.name}
+                    selected={selection.kind === "prop" && selection.propId === p.id}
+                    visible={p.visible}
+                    locked={p.locked}
+                    onSelect={() => s().select({ kind: "prop", propId: p.id })}
+                    onToggleVisible={() => s().setPropVisible(p.id, !p.visible)}
+                    onToggleLock={() => s().setPropLocked(p.id, !p.locked)}
+                    onRename={(name) => s().renameProp(p.id, name)}
+                    onDuplicate={() => s().duplicateProp(p.id)}
+                    onDelete={() => s().removeProp(p.id)}
+                  />
+                ))}
+              </ul>
+            </div>
+          )}
           <Button variant="ghost" size="sm" className="justify-start" onClick={() => s().clearSelection()}>
             Scene settings
           </Button>

@@ -9,11 +9,16 @@ import { addFigureWithModel, applyModelToFigure } from "./apply-model";
 import { getModelAsset, unregisterModelAsset } from "./assets";
 import { getModelStatus } from "./model-status";
 import {
+  STATIC_IMPORT_STAGE_LABELS,
   ensureModelLoaded,
+  ensureStaticModelLoaded,
   importModelFile,
+  importStaticModelFile,
   removeModelFromDevice,
   setModelLibrary,
 } from "./pipeline";
+import { addStaticModel } from "./static/static-actions";
+import { getStaticModelAsset, staticStatusKey, unregisterStaticModelAsset } from "./static/static-assets";
 
 function fileOf(options: Parameters<typeof generateHumanoidFile>[0]): File {
   const { bytes, fileName } = generateHumanoidFile(options);
@@ -183,6 +188,60 @@ describe("import pipeline (node: real loader, in-memory library)", () => {
   });
 });
 
+describe("static models through the pipeline (ADR-074)", () => {
+  function statueFile(): File {
+    const { bytes, fileName } = generateHumanoidFile({ flavor: "mixamo" }, { skeleton: false });
+    return new File([bytes as Uint8Array<ArrayBuffer>], fileName, { type: "model/gltf-binary" });
+  }
+
+  it("imports a file without a skeleton, keeps it on this device marked static, and reloads it", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+    try {
+      const library = createMemoryModelLibrary();
+      setModelLibrary(library);
+      const stages: string[] = [];
+      const { ref, asset } = await importStaticModelFile(statueFile(), (s) => stages.push(s));
+      expect(stages).toEqual(["read", "check", "hash", "load", "store"]);
+      expect(STATIC_IMPORT_STAGE_LABELS.load).toBe("Loading the model");
+      expect(ref).toMatchObject({ source: "local", format: "glb", name: "artikin-test-humanoid-statue-t.glb" });
+      expect(asset.size[1]).toBeGreaterThan(1.5);
+      expect(getStaticModelAsset(ref.id)).toBe(asset);
+      expect(getModelStatus(staticStatusKey(ref.id))?.state).toBe("ready");
+      // The same file as a figure model has no status of its own: the two kinds are apart.
+      expect(getModelStatus(ref.id)).toBeUndefined();
+      expect(await library.list()).toEqual([expect.objectContaining({ id: ref.id, usage: "static" })]);
+
+      const store = createEditorStore();
+      const propId = addStaticModel(store, ref, asset.size);
+      expect(store.getState().scene.props).toEqual([expect.objectContaining({ id: propId, model: ref, size: asset.size })]);
+
+      unregisterStaticModelAsset(ref.id);
+      await ensureStaticModelLoaded(ref.id);
+      expect(getModelStatus(staticStatusKey(ref.id))?.state).toBe("ready");
+      expect(getStaticModelAsset(ref.id)?.size).toEqual(asset.size);
+      expect(fetchSpy).not.toHaveBeenCalled();
+
+      await removeModelFromDevice(ref.id);
+      expect(getStaticModelAsset(ref.id)).toBeUndefined();
+      expect(getModelStatus(staticStatusKey(ref.id))?.state).toBe("missing");
+      await ensureStaticModelLoaded("e".repeat(64));
+      expect(getModelStatus(staticStatusKey("e".repeat(64)))?.state).toBe("missing");
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it("keeps a file stored as a figure model usable as one when it is also added as a static model", async () => {
+    const library = createMemoryModelLibrary();
+    setModelLibrary(library);
+    const file = fileOf({ flavor: "vrm1" });
+    const figure = await importModelFile(file);
+    const statics = await importStaticModelFile(file);
+    expect(statics.ref.id).toBe(figure.ref.id);
+    expect(statics.asset.format).toBe("vrm");
+    expect((await library.list())[0]?.usage).toBeUndefined();
+  });
+});
 /** The same file reporting another size (`File.size` is what the limit checks before reading). */
 function withSize(file: File, size: number): File {
   Object.defineProperty(file, "size", { value: size });

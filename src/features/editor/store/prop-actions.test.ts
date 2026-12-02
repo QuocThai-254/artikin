@@ -156,6 +156,29 @@ describe("static models in the editor store (ADR-074)", () => {
     expect(prop(id).transform.rotation).toEqual([0, 45, 0]);
   });
 
+  it("swap their file for another, keeping the height they are shown at", () => {
+    const { store, s, add, prop, steps } = setup();
+    const id = add();
+    s().setPropTransform(id, { scale: 0.5 }); // shown 0.9 m tall
+    const other = { ...REF, id: "cd".repeat(32), name: "statue-cm.glb" };
+    const before = steps();
+    expect(s().setPropModel(id, other, [60, 180, 50])).toBe(true); // the same shape, in centimetres
+    expect(prop(id)).toMatchObject({
+      model: other,
+      size: [60, 180, 50],
+      transform: { scale: 0.005 },
+    });
+    expect(steps()).toBe(before + 1);
+    store.temporal.getState().undo();
+    expect(prop(id)).toMatchObject({ model: REF, size: SIZE, transform: { scale: 0.5 } });
+
+    expect(s().setPropModel(id, { ...other, id: "not-a-digest" }, SIZE)).toBe(false);
+    expect(s().setPropModel(id, other, [0, 0, 0])).toBe(false);
+    s().setPropLocked(id, true);
+    expect(s().setPropModel(id, other, SIZE)).toBe(false);
+    expect(prop(id).model).toEqual(REF);
+  });
+
   it("travel with the document", () => {
     const { store, s, add } = setup();
     const id = add();

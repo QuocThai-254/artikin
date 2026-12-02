@@ -28,4 +28,36 @@ describe("Outliner", () => {
     act(() => store.getState().renameMannequin(figure, "Hero"));
     expect(renders).toBeGreaterThan(initial);
   });
+
+  it("lists static models in their own group, without re-rendering while one moves", () => {
+    const store = createEditorStore();
+    let renders = 0;
+    const view = render(
+      <EditorStoreProvider value={store}>
+        <Profiler id="outliner" onRender={() => void renders++}>
+          <Outliner />
+        </Profiler>
+      </EditorStoreProvider>,
+    );
+    expect(view.queryByTestId("outliner-props")).toBeNull();
+    const model = {
+      source: "local",
+      id: "ab".repeat(32),
+      name: "statue.glb",
+      format: "glb",
+    } as const;
+    let id: string | null = null;
+    act(() => {
+      id = store.getState().addProp({ model, size: [0.6, 1.8, 0.5], scale: 1 });
+    });
+    expect(view.getByTestId("outliner-props").textContent).toContain("Models 1/8");
+    expect(view.getByTestId("outliner-props").textContent).toContain("statue");
+    const initial = renders;
+    act(() =>
+      store
+        .getState()
+        .setPropTransform(id ?? "", { position: [1, 0, 1], rotation: [0, 45, 0], scale: 2 }),
+    );
+    expect(renders).toBe(initial);
+  });
 });

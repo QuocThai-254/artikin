@@ -13,7 +13,9 @@ export type Selection =
   | { kind: "none" }
   | { kind: "bone"; mannequinId: string; bone: HumanBoneName }
   | { kind: "mannequin"; mannequinId: string }
-  | { kind: "light"; lightId: string };
+  | { kind: "light"; lightId: string }
+  /** A static model (ADR-074). */
+  | { kind: "prop"; propId: string };
 
 export type SaveStatus = "idle" | "dirty" | "saving" | "saved" | "offline" | "error" | "conflict";
 

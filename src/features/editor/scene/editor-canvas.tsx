@@ -17,6 +17,7 @@ import { InteractionProvider, InteractionTracker } from "./interaction";
 import { LightBulbs } from "./light-bulb";
 import { Mannequins } from "./mannequin";
 import { MoveGizmo } from "./move-gizmo";
+import { StaticModels } from "../model-import/static/static-models";
 import { OverlayProgramCache } from "./overlay-program-cache";
 import { RigRegistry, RigRegistryProvider } from "./rig-registry";
 import { ShadowCache } from "./shadow-cache";
@@ -91,6 +92,7 @@ export function EditorCanvas() {
           <Floor />
           <LightBulbs />
           <Mannequins />
+          <StaticModels />
           <BoneGizmo />
           <IkHandles />
           <MoveGizmo />

@@ -45,7 +45,7 @@ import type { HandPreset, PosePreset } from "@/lib/mannequin/presets/types";
 import { clampProportion } from "@/lib/mannequin/proportions";
 import { DOF_INDEX, type Dof, type SemanticAngles, clampDof } from "@/lib/mannequin/rom";
 import { resolveFigureModel } from "@/lib/model-import/figure-model";
-import { propLowestPoint, propNameFromFileName } from "@/lib/model-import/static-model";
+import { propLowestPoint, propNameFromFileName, propReferenceSize, scaleForReferenceSize } from "@/lib/model-import/static-model";
 import { headingFrameToWorld } from "@/lib/pose-estimation/camera";
 import {
   type FigureTransform,
@@ -249,6 +249,8 @@ export interface EditorState {
    * when the caller measured it on the loaded file; default: the turned bounding box's lowest corner.
    */
   dropPropToFloor: (propId: string, lowest?: number) => void;
+  /** Shows another file (a re-import or a replacement), keeping the model's height in the scene. */
+  setPropModel: (propId: string, model: MannequinModelRef, size: Vec3) => boolean;
   // ── lights & environment ───────────────────────────────────────────────────────────────
   addLight: () => string | null;
   updateLight: (lightId: string, patch: Partial<Omit<SceneLight, "id" | "kind">>) => void;
@@ -930,6 +932,18 @@ export function createEditorStore(init: { document?: unknown; persistence?: Part
               if (y === p.transform.position[1]) return p;
               return { ...p, transform: { ...p.transform, position: [p.transform.position[0], y, p.transform.position[2]] } };
             });
+          },
+          setPropModel: (id, model, size) => {
+            if (!guardProp(id)) return false;
+            const ref = MannequinModelRefSchema.safeParse(model);
+            const fileSize = size.map((v) => (Number.isFinite(v) && v > 0 ? Math.min(v, SCENE_BOUNDS.propFileSize.max) : 0)) as Vec3;
+            if (!ref.success || !(Math.max(...fileSize) > 0)) return false;
+            updateProp(id, (p) => {
+              if (JSON.stringify(p.model) === JSON.stringify(ref.data) && JSON.stringify(p.size) === JSON.stringify(fileSize)) return p;
+              const scale = roundScale(clampPropScale(fileSize, scaleForReferenceSize(fileSize, propReferenceSize(p.size, p.transform.scale))));
+              return { ...p, model: ref.data, size: fileSize, transform: { ...p.transform, scale } };
+            });
+            return true;
           },
 
           addLight: () => {
