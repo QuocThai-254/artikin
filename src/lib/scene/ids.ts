@@ -1,8 +1,8 @@
 const ID_ALPHABET = "0123456789abcdefghijklmnopqrstuvwxyz";
 const ID_SUFFIX_LENGTH = 8;
 
-/** Prefixes of scene object ids: figures (`fig_…`) and lights (`light_…`). */
-export type SceneObjectIdPrefix = "fig" | "light";
+/** Prefixes of scene object ids: figures (`fig_…`), lights (`light_…`) and static models (`prop_…`). */
+export type SceneObjectIdPrefix = "fig" | "light" | "prop";
 
 /**
  * Random scene-local id such as `fig_k3v9x0qa`, unique among `existingIds`.

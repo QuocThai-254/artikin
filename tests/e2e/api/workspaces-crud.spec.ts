@@ -1,4 +1,5 @@
 import type { WorkspaceSummary } from "@/features/workspaces/contract";
+import { SCENE_VERSION } from "@/lib/scene";
 
 import { expectApiError, expectJson } from "../fixtures/api-client";
 import { requireFeatures } from "../fixtures/features";
@@ -49,7 +50,7 @@ test.describe("Workspace API — CRUD", () => {
     expect(first.thumbnail).toBeNull();
     expect(first.id).not.toBe(second.id);
     const { scene } = await api.get(first.id);
-    expect(scene.version).toBe(1);
+    expect(scene.version).toBe(SCENE_VERSION);
     expect(scene.mannequins).toHaveLength(1);
     expect(scene.lights).toHaveLength(1);
   });

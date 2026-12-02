@@ -1,4 +1,4 @@
-import type { SceneDocumentInput } from "@/lib/scene";
+import { SCENE_VERSION, type SceneDocumentInput } from "@/lib/scene";
 
 /**
  * Scene document factories for API and editor tests — plain JSON written from the contract
@@ -55,7 +55,7 @@ export interface SceneOptions {
 
 export function makeScene({ figures = 1, lights = 1 }: SceneOptions = {}): SceneInput {
   return {
-    version: 1,
+    version: SCENE_VERSION,
     mannequins: Array.from({ length: figures }, (_, index) => makeFigure(index + 1)),
     lights: Array.from({ length: lights }, (_, index) => makeLight(index + 1)),
     environment: {
@@ -131,7 +131,7 @@ export function invalidScenes(): Record<string, unknown> {
     "41-character figure name": longFigureName,
     "181° angle": angleBeyondSanityBound,
     "string instead of a number": stringInsteadOfNumber,
-    "future version 2": { ...makeScene(), version: 2 },
+    [`future version ${SCENE_VERSION + 1}`]: { ...makeScene(), version: SCENE_VERSION + 1 },
     "not an object": [1, 2, 3],
   };
 }

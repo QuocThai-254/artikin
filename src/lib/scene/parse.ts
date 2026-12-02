@@ -72,10 +72,55 @@ type RawDocument = Record<string, unknown>;
 export type SceneMigration = (doc: RawDocument) => RawDocument;
 
 /**
- * Migration steps keyed by the version they upgrade from. Empty while v1 is the only version;
- * a breaking change adds `SCENE_MIGRATIONS[1]` and bumps `SCENE_VERSION` to 2.
+ * Migration steps keyed by the version they upgrade from. A breaking change adds the next step and
+ * bumps `SCENE_VERSION`.
  */
-export const SCENE_MIGRATIONS: Readonly<Record<number, SceneMigration>> = {};
+export const SCENE_MIGRATIONS: Readonly<Record<number, SceneMigration>> = {
+  // v2 (ADR-074) added static models; v1 documents had none (v1 dropped unknown keys, so a stray
+  // `props` key can't be meaningful).
+  1: (doc) => ({ ...doc, props: [] }),
+};
+
+/**
+ * Top-level collections each version added (ADR-074). A document of an older version can't hold
+ * them, so saving it over a newer one would drop them.
+ */
+export const SCENE_COLLECTIONS_ADDED: Readonly<Record<number, readonly ("props")[]>> = {
+  2: ["props"],
+};
+
+/** Collections that a document of `version` can't hold (empty for the current version). */
+export function collectionsAddedSince(version: number): ("props")[] {
+  const added: ("props")[] = [];
+  for (let next = version + 1; next <= SCENE_VERSION; next += 1) {
+    added.push(...(SCENE_COLLECTIONS_ADDED[next] ?? []));
+  }
+  return added;
+}
+
+/**
+ * The non-empty collections of `stored` (a current document) that a document of `version` can't
+ * hold: replacing `stored` by that older document would drop them (e.g. a tab still running an
+ * older version saving over a scene with static models).
+ */
+export function droppedByOlderVersion(stored: SceneDocument, version: number): ("props")[] {
+  return collectionsAddedSince(version).filter((key) => stored[key].length > 0);
+}
+
+/** The `version` of an unparsed scene (object or JSON text), or `null` when it has none. */
+export function rawSceneVersion(input: unknown): number | null {
+  let raw: unknown = input;
+  if (typeof input === "string") {
+    try {
+      raw = JSON.parse(input);
+    } catch {
+      return null;
+    }
+  }
+  if (!isPlainObject(raw)) return null;
+  const { version } = raw;
+  return typeof version === "number" && Number.isInteger(version) ? version : null;
+}
 
 const encoder = new TextEncoder();
 
@@ -170,7 +215,7 @@ export function parseScene(input: unknown, options: ParseSceneOptions = {}): Par
   if (version > SCENE_VERSION) {
     return failure(
       "UNSUPPORTED_VERSION",
-      `Scene version ${version} is newer than the supported version ${SCENE_VERSION}.`,
+      `This scene was saved by a newer version of Artikin (scene version ${version}; this page supports ${SCENE_VERSION}). Reload the page to open it.`,
       [{ path: "version", message: `Unsupported version ${version}` }],
     );
   }

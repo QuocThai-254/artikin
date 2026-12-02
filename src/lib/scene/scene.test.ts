@@ -1,18 +1,21 @@
 import { describe, expect, it } from "vitest";
 
-import { MAX_LIGHTS_PER_SCENE, MAX_MANNEQUINS_PER_SCENE, MAX_SCENE_BYTES } from "@/lib/config";
+import { MAX_LIGHTS_PER_SCENE, MAX_MANNEQUINS_PER_SCENE, MAX_PROPS_PER_SCENE, MAX_SCENE_BYTES } from "@/lib/config";
 
 import {
   SCENE_VERSION,
   SceneObjectIdSchema,
   SceneParseFailure,
   SceneTooLargeError,
+  collectionsAddedSince,
   createDefaultScene,
   createSceneObjectId,
+  droppedByOlderVersion,
   measureSceneBytes,
   migrateRawScene,
   parseScene,
   parseSceneOrThrow,
+  rawSceneVersion,
   serializeScene,
   type ParseSceneResult,
   type PoseClampHook,
@@ -50,9 +53,10 @@ function expectError(result: ParseSceneResult) {
 }
 
 describe("createDefaultScene", () => {
-  it("is a valid v1 document: one classic wooden figure, one key bulb, ¾ camera", () => {
+  it("is a valid current-version document: one classic wooden figure, one key bulb, ¾ camera, no static models", () => {
     const scene = createDefaultScene();
     expect(scene.version).toBe(SCENE_VERSION);
+    expect(scene.props).toEqual([]);
     expect(scene.mannequins).toHaveLength(1);
     expect(scene.mannequins[0]).toMatchObject({
       presetId: "classic-wooden",
@@ -219,10 +223,12 @@ describe("parseScene", () => {
     expect(expectError(parseScene(raw)).issues[0]?.path).toBe("version");
   });
 
-  it("rejects documents written by a newer app version", () => {
+  it("rejects documents written by a newer app version and asks for a reload", () => {
     const raw = rawScene();
     raw.version = SCENE_VERSION + 1;
-    expect(expectError(parseScene(raw)).code).toBe("UNSUPPORTED_VERSION");
+    const error = expectError(parseScene(raw));
+    expect(error.code).toBe("UNSUPPORTED_VERSION");
+    expect(error.message).toMatch(/newer version of Artikin.*Reload the page/);
   });
 
   it("rejects JSON text above the size limit before parsing it", () => {
@@ -256,6 +262,113 @@ describe("parseScene", () => {
   it("throws when the clamp hook returns an invalid pose", () => {
     const broken: PoseClampHook = () => ({ neck: [Number.NaN, 0, 0] });
     expect(() => parseScene(createDefaultScene(), { clampPose: broken })).toThrow(/clampPose/);
+  });
+});
+
+const MODEL_ID = "ab".repeat(32);
+
+/** A static model as plain JSON (ADR-074). */
+function rawProp(patch: JsonObject = {}): JsonObject {
+  return {
+    id: "prop_statue",
+    name: "Statue",
+    model: { source: "local", id: MODEL_ID, name: "statue.glb", format: "glb" },
+    size: [0.6, 1.8, 0.5],
+    transform: { position: [1, 0, -0.5], rotation: [0, 45, 0], scale: 1 },
+    ...patch,
+  };
+}
+
+function propTransform(patch: JsonObject): JsonObject {
+  return { position: [1, 0, -0.5], rotation: [0, 45, 0], scale: 1, ...patch };
+}
+
+describe("static models (scene v2, ADR-074)", () => {
+  it("migrates v1 documents to v2 with no static models", () => {
+    const raw = rawScene();
+    delete raw.props;
+    raw.version = 1;
+    const result = expectOk(parseScene(raw));
+    expect(result.migratedFrom).toBe(1);
+    expect(result.scene).toMatchObject({ version: SCENE_VERSION, props: [] });
+    expect(result.scene.mannequins).toEqual(createDefaultScene().mannequins);
+  });
+
+  it("ignores a props key in a v1 document (v1 had none)", () => {
+    const raw = rawScene();
+    raw.version = 1;
+    raw.props = [rawProp()];
+    expect(expectOk(parseScene(raw)).scene.props).toEqual([]);
+  });
+
+  it("round-trips a static model and fills its defaults", () => {
+    const raw = rawScene();
+    raw.props = [rawProp({ name: "  Statue  " })];
+    const { scene, migratedFrom } = expectOk(parseScene(JSON.stringify(raw)));
+    expect(migratedFrom).toBeNull();
+    expect(scene.props).toEqual([{ ...rawProp(), visible: true, locked: false }]);
+  });
+
+  it("clamps the scale so the largest side stays between 1 cm and 50 m, and huge file sizes", () => {
+    const raw = rawScene();
+    raw.props = [
+      rawProp({ id: "prop_big", transform: propTransform({ scale: 100 }) }),
+      rawProp({ id: "prop_small", transform: propTransform({ scale: 1e-6 }) }),
+      rawProp({ id: "prop_huge_file", size: [2e6, 1, 1], transform: propTransform({ scale: 1e-5 }) }),
+    ];
+    const [big, small, hugeFile] = expectOk(parseScene(raw)).scene.props;
+    expect(big?.transform.scale).toBeCloseTo(50 / 1.8, 9);
+    expect(small?.transform.scale).toBeCloseTo(0.01 / 1.8, 9);
+    expect(hugeFile?.size).toEqual([1e6, 1, 1]);
+    expect(hugeFile?.transform.scale).toBe(1e-5);
+  });
+
+  it.each<[string, (raw: MutableScene) => void]>([
+    ["a 41-character name", (raw) => (raw.props = [rawProp({ name: "x".repeat(41) })])],
+    ["a control character in the name", (raw) => (raw.props = [rawProp({ name: "Sta\u0007tue" })])],
+    ["an empty size", (raw) => (raw.props = [rawProp({ size: [0, 0, 0] })])],
+    ["a negative size", (raw) => (raw.props = [rawProp({ size: [-1, 1, 1] })])],
+    ["a zero scale", (raw) => (raw.props = [rawProp({ transform: propTransform({ scale: 0 }) })])],
+    ["a position beyond 50 m", (raw) => (raw.props = [rawProp({ transform: propTransform({ position: [51, 0, 0] }) })])],
+    ["a rotation beyond 180°", (raw) => (raw.props = [rawProp({ transform: propTransform({ rotation: [0, 181, 0] }) })])],
+    ["a model reference without a digest", (raw) => (raw.props = [rawProp({ model: { source: "local", id: "x", name: "a.glb", format: "glb" } })])],
+    [
+      `${MAX_PROPS_PER_SCENE + 1} static models`,
+      (raw) => (raw.props = Array.from({ length: MAX_PROPS_PER_SCENE + 1 }, (_, i) => rawProp({ id: `prop_${i}` }))),
+    ],
+  ])("rejects %s", (_label, mutate) => {
+    const raw = rawScene();
+    mutate(raw);
+    expect(expectError(parseScene(raw)).code).toBe("VALIDATION_ERROR");
+  });
+
+  it("rejects ids shared with figures or lights", () => {
+    const raw = rawScene();
+    raw.props = [rawProp({ id: "fig_1" })];
+    expect(expectError(parseScene(raw)).issues).toContainEqual({ path: "props.0.id", message: 'Duplicate id "fig_1"' });
+  });
+
+  it("tells what saving an older-version document over a scene would drop", () => {
+    const withProp = parseSceneOrThrow({ ...rawScene(), props: [rawProp()] });
+    expect(collectionsAddedSince(1)).toEqual(["props"]);
+    expect(collectionsAddedSince(SCENE_VERSION)).toEqual([]);
+    expect(droppedByOlderVersion(withProp, 1)).toEqual(["props"]);
+    expect(droppedByOlderVersion(withProp, SCENE_VERSION)).toEqual([]);
+    expect(droppedByOlderVersion(createDefaultScene(), 1)).toEqual([]);
+  });
+
+  it("reads the version of unparsed scenes", () => {
+    expect(rawSceneVersion({ version: 1 })).toBe(1);
+    expect(rawSceneVersion('{"version":2}')).toBe(2);
+    expect(rawSceneVersion("{ not json")).toBeNull();
+    expect(rawSceneVersion({ version: "2" })).toBeNull();
+    expect(rawSceneVersion([1])).toBeNull();
+  });
+
+  it("creates prop ids that satisfy the id schema", () => {
+    const id = createSceneObjectId("prop", ["prop_a"]);
+    expect(id).toMatch(/^prop_[0-9a-z]{8}$/);
+    expect(SceneObjectIdSchema.safeParse(id).success).toBe(true);
   });
 });
 

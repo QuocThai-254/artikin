@@ -30,6 +30,12 @@ export const FIGURE_NAME_MAX_LENGTH = 40;
 /** Light names: 1–40 characters after trimming. */
 export const LIGHT_NAME_MAX_LENGTH = 40;
 
+/** Maximum number of static models (props, ADR-074) in one scene. */
+export const MAX_PROPS_PER_SCENE = 8;
+
+/** Static model (prop) names: 1–40 characters after trimming. */
+export const PROP_NAME_MAX_LENGTH = 40;
+
 /**
  * Default number of personal figure presets ("My presets", PROJECT F15) per user. The effective
  * value is `getServerConfig().maxPresetsPerUser` (`MAX_PRESETS_PER_USER`).
@@ -47,11 +53,13 @@ export const LIMITS = {
   defaultMaxWorkspacesPerUser: DEFAULT_MAX_WORKSPACES_PER_USER,
   maxMannequinsPerScene: MAX_MANNEQUINS_PER_SCENE,
   maxLightsPerScene: MAX_LIGHTS_PER_SCENE,
+  maxPropsPerScene: MAX_PROPS_PER_SCENE,
   maxSceneBytes: MAX_SCENE_BYTES,
   maxThumbnailBytes: MAX_THUMBNAIL_BYTES,
   workspaceNameMaxLength: WORKSPACE_NAME_MAX_LENGTH,
   figureNameMaxLength: FIGURE_NAME_MAX_LENGTH,
   lightNameMaxLength: LIGHT_NAME_MAX_LENGTH,
+  propNameMaxLength: PROP_NAME_MAX_LENGTH,
   defaultMaxPresetsPerUser: DEFAULT_MAX_PRESETS_PER_USER,
   figurePresetNameMaxLength: FIGURE_PRESET_NAME_MAX_LENGTH,
   maxFigurePresetBytes: MAX_FIGURE_PRESET_BYTES,

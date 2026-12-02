@@ -48,6 +48,7 @@ export function createDefaultScene(): SceneDocument {
         visible: true,
       },
     ],
+    props: [],
     environment: {
       ambient: 0.25,
       background: "#2b2d31",

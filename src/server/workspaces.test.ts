@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { DEFAULT_MAX_WORKSPACES_PER_USER, MAX_SCENE_BYTES } from "@/lib/config";
 import { user, workspace } from "@/lib/db/schema";
 import { createTestDb, type TestDatabase } from "@/lib/db/test-utils";
-import { createDefaultScene, type SceneDocument } from "@/lib/scene";
+import { createDefaultScene, SCENE_VERSION, type SceneDocument } from "@/lib/scene";
 
 import {
   NotFoundError,
@@ -57,6 +57,34 @@ function posedScene(): SceneDocument {
   figure.name = "Hero";
   return scene;
 }
+
+/** The default scene with one static model (scene v2, ADR-074). */
+function sceneWithProp(): SceneDocument {
+  return {
+    ...createDefaultScene(),
+    props: [
+      {
+        id: "prop_statue",
+        name: "Statue",
+        model: { source: "local", id: "ab".repeat(32), name: "statue.glb", format: "glb" },
+        size: [0.6, 1.8, 0.5],
+        transform: { position: [1, 0, 0], rotation: [0, 0, 0], scale: 1 },
+        visible: true,
+        locked: false,
+      },
+    ],
+  };
+}
+
+/** The default scene as a page still running scene v1 sends it: no `props`. */
+function v1Scene(): Record<string, unknown> {
+  const scene: Record<string, unknown> = { ...createDefaultScene(), version: 1 };
+  delete scene.props;
+  return scene;
+}
+
+const OLDER_VERSION_MESSAGE =
+  "This workspace now has static models, which this page can't show. Reload the page to keep editing; your latest changes in this tab weren't saved.";
 
 describe("workspace service (in-memory PGlite)", () => {
   let testDb: TestDatabase;
@@ -402,6 +430,57 @@ describe("workspace service (in-memory PGlite)", () => {
       expect(overwrite.name).toBe("Tab B wins");
     });
 
+    it("refuses an older-version scene that would drop static models, with or without a token (ADR-074)", async () => {
+      const userId = await createUser();
+      const created = await service.create(userId, {});
+      const saved = await service.update(userId, created.id, {
+        scene: sceneWithProp(),
+        baseUpdatedAt: created.updatedAt,
+      });
+      // No token ("Overwrite with mine"), the current token, a stale token: always refused.
+      for (const baseUpdatedAt of [undefined, saved.updatedAt, created.updatedAt]) {
+        const refused = await service
+          .update(userId, created.id, {
+            scene: v1Scene(),
+            ...(baseUpdatedAt ? { baseUpdatedAt } : {}),
+          })
+          .catch((caught: unknown) => caught);
+        expect(refused).toBeInstanceOf(ValidationError);
+        expect(refused).toMatchObject({
+          code: "VALIDATION_ERROR",
+          status: 400,
+          message: OLDER_VERSION_MESSAGE,
+        });
+      }
+      const stored = await service.get(userId, created.id);
+      expect(stored.scene.props.map((prop) => prop.id)).toEqual(["prop_statue"]);
+      expect(stored.updatedAt).toBe(saved.updatedAt);
+    });
+
+    it("still saves an older-version scene, migrated, when it would drop nothing", async () => {
+      const userId = await createUser();
+      const created = await service.create(userId, {});
+      const withProp = await service.update(userId, created.id, { scene: sceneWithProp() });
+      const cleared = await service.update(userId, created.id, {
+        scene: createDefaultScene(),
+        baseUpdatedAt: withProp.updatedAt,
+      });
+      const saved = await service.update(userId, created.id, {
+        scene: v1Scene(),
+        baseUpdatedAt: cleared.updatedAt,
+      });
+      expect(Date.parse(saved.updatedAt)).toBeGreaterThan(Date.parse(cleared.updatedAt));
+      expect((await service.get(userId, created.id)).scene).toMatchObject({
+        version: SCENE_VERSION,
+        props: [],
+      });
+
+      const stale = await service
+        .update(userId, created.id, { scene: v1Scene(), baseUpdatedAt: cleared.updatedAt })
+        .catch((caught: unknown) => caught);
+      expect(stale).toBeInstanceOf(WorkspaceConflictError);
+    });
+
     it("sets and clears thumbnails (PNG, JPEG, WebP), answering with a versioned URL, never the image", async () => {
       const userId = await createUser();
       const created = await service.create(userId, {});
@@ -526,9 +605,9 @@ describe("workspace service (in-memory PGlite)", () => {
         "scene.lights.0.intensity",
       ],
       [
-        "version 2",
+        "a future version",
         sceneWith((scene) => {
-          scene.version = 2;
+          scene.version = SCENE_VERSION + 1;
         }),
         "scene.version",
       ],

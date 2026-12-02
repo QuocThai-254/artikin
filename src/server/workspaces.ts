@@ -19,8 +19,12 @@ import { db as appDb, type Database } from "@/lib/db";
 import { user, workspace, type NewWorkspaceRow } from "@/lib/db/schema";
 import { clampPose } from "@/lib/mannequin/pose-math";
 import {
+  collectionsAddedSince,
   createDefaultScene,
+  droppedByOlderVersion,
   parseScene,
+  rawSceneVersion,
+  SCENE_VERSION,
   type ParseSceneOptions,
   type SceneDocument,
 } from "@/lib/scene";
@@ -187,6 +191,22 @@ function parseThumbnail(value: string | null): string | null {
   throw new ValidationError(message, [{ path: "thumbnail", message }]);
 }
 
+const ADDED_COLLECTION_LABELS: Record<ReturnType<typeof collectionsAddedSince>[number], string> = {
+  props: "static models",
+};
+
+/**
+ * A save from a page still running an older scene version would drop what that version can't hold
+ * (ADR-074). That page shows this message (its autosave reports `400 VALIDATION_ERROR` as it is).
+ */
+function olderVersionError(
+  dropped: readonly (keyof typeof ADDED_COLLECTION_LABELS)[],
+): ValidationError {
+  const what = dropped.map((key) => ADDED_COLLECTION_LABELS[key]).join(" and ");
+  const message = `This workspace now has ${what}, which this page can't show. Reload the page to keep editing; your latest changes in this tab weren't saved.`;
+  return new ValidationError(message, [{ path: "scene.version", message }]);
+}
+
 /** Keeps at most `maxLength` UTF-16 units without splitting a surrogate pair. */
 function truncate(text: string, maxLength: number): string {
   if (text.length <= maxLength) return text;
@@ -337,10 +357,12 @@ export function createWorkspaceService(options: WorkspaceServiceOptions): Worksp
       const changes: Partial<NewWorkspaceRow> = {};
       if (input.name !== undefined) changes.name = input.name;
       if (input.thumbnail !== undefined) changes.thumbnail = parseThumbnail(input.thumbnail);
+      let incomingVersion = SCENE_VERSION;
       if (input.scene !== undefined) {
         const scene = parseIncomingScene(input.scene);
         changes.scene = scene;
         changes.sceneVersion = scene.version;
+        incomingVersion = rawSceneVersion(input.scene) ?? SCENE_VERSION;
       }
       if (Object.keys(changes).length === 0) {
         throw new ValidationError("Nothing to update: send a name, a scene or a thumbnail.");
@@ -350,6 +372,15 @@ export function createWorkspaceService(options: WorkspaceServiceOptions): Worksp
       if (input.baseUpdatedAt !== undefined) {
         conditions.push(eq(workspace.updatedAt, new Date(input.baseUpdatedAt)));
       }
+      // A scene of an older version (a tab still running it, e.g. its "Overwrite with mine") must not
+      // replace collections that version can't hold (ADR-074): the update only matches while they're
+      // empty, in the same statement, so no concurrent save can slip in between.
+      const added = collectionsAddedSince(incomingVersion);
+      for (const key of added) {
+        conditions.push(
+          sql`jsonb_array_length(coalesce(${workspace.scene} -> ${key}::text, '[]'::jsonb)) = 0`,
+        );
+      }
       const [row] = await db
         .update(workspace)
         .set({ ...changes, updatedAt: NEXT_UPDATED_AT })
@@ -357,13 +388,25 @@ export function createWorkspaceService(options: WorkspaceServiceOptions): Worksp
         .returning(summaryColumns);
       if (row) return toSummary(row);
 
-      // Nothing matched: either the workspace is gone (or not ours) or the token is stale.
+      // Nothing matched: the workspace is gone (or not ours), it holds what this older scene would
+      // drop, or the token is stale.
       const [current] = await db
         .select({ updatedAt: workspace.updatedAt })
         .from(workspace)
         .where(ownedBy(userId, workspaceId))
         .limit(1);
       if (!current) throw new NotFoundError();
+      if (added.length > 0) {
+        const [stored] = await db
+          .select({ scene: workspace.scene })
+          .from(workspace)
+          .where(ownedBy(userId, workspaceId))
+          .limit(1);
+        const dropped = stored
+          ? droppedByOlderVersion(readStoredScene(stored.scene, workspaceId), incomingVersion)
+          : [];
+        if (dropped.length > 0) throw olderVersionError(dropped);
+      }
       throw new WorkspaceConflictError(current.updatedAt.toISOString());
     },
 

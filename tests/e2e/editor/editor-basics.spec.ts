@@ -1,3 +1,5 @@
+import { SCENE_VERSION } from "@/lib/scene";
+
 import { requireFeatures } from "../fixtures/features";
 import { expect, test } from "../fixtures/test";
 import { imageStats } from "../helpers/pixels";
@@ -14,7 +16,7 @@ test.describe("Editor basics", () => {
     await expect(page.getByTestId("guest-banner")).toContainText(/5 workspaces/);
 
     const doc = await editor.getDocument();
-    expect(doc.version).toBe(1);
+    expect(doc.version).toBe(SCENE_VERSION);
     expect(doc.mannequins).toHaveLength(1);
     expect(doc.mannequins[0]).toMatchObject({ presetId: "classic-wooden", locked: false, visible: true });
     expect(doc.lights).toHaveLength(1);

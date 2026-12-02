@@ -5,15 +5,18 @@ import {
   LIGHT_NAME_MAX_LENGTH,
   MAX_LIGHTS_PER_SCENE,
   MAX_MANNEQUINS_PER_SCENE,
+  MAX_PROPS_PER_SCENE,
+  PROP_NAME_MAX_LENGTH,
 } from "@/lib/config";
 import { POSABLE_BONE_NAMES, isPosableBoneName } from "@/lib/mannequin/bones";
 
 /**
- * Scene document v1 — the shared contract stored in `workspace.scene`, guest drafts and the
+ * Scene document v2 — the shared contract stored in `workspace.scene`, guest drafts and the
  * editor store (ARCHITECTURE §8). Change only in a backward-compatible way; a breaking change
- * bumps `SCENE_VERSION` and adds a migration step in `parse.ts`.
+ * bumps `SCENE_VERSION` and adds a migration step in `parse.ts`. v2 (ADR-074) added `props`
+ * (static models); v1 documents are migrated with none.
  */
-export const SCENE_VERSION = 1;
+export const SCENE_VERSION = 2;
 
 /**
  * Numeric bounds of scene values. Per-bone range-of-motion limits are narrower and are applied
@@ -34,6 +37,10 @@ export const SCENE_BOUNDS = {
   focalLength: { min: 18, max: 200 },
   /** Light color temperature, in Kelvin (PROJECT F5). */
   colorTemperature: { min: 2000, max: 10000 },
+  /** Largest dimension of a static model in the scene, in meters (ADR-074). */
+  propSize: { min: 0.01, max: 50 },
+  /** Largest stored bounding-box dimension of a static model's file, in the file's own units. */
+  propFileSize: { max: 1e6 },
 } as const;
 
 const boundedNumber = (min: number, max: number) => z.number().min(min).max(max);
@@ -200,6 +207,63 @@ export const SceneMannequinSchema = z.object({
 
 export const LIGHT_KINDS = ["bulb"] as const;
 
+/**
+ * Clamps a static model's scale so its largest dimension in the scene stays within
+ * `SCENE_BOUNDS.propSize` (ADR-074). `size`: the model's bounding-box size in its file's units.
+ */
+export function clampPropScale(size: Readonly<Vec3>, scale: number): number {
+  const largest = Math.max(size[0], size[1], size[2]);
+  if (!(largest > 0) || !(scale > 0)) return scale;
+  const { min, max } = SCENE_BOUNDS.propSize;
+  return Math.min(max / largest, Math.max(min / largest, scale));
+}
+
+const fileSizeComponent = z
+  .number()
+  .min(0)
+  .transform((value) => Math.min(value, SCENE_BOUNDS.propFileSize.max));
+
+/**
+ * A static model's placement (ADR-074). `position`: world position of the bottom centre of its
+ * bounding box, in meters. `rotation`: `[pitch, yaw, roll]` degrees about that point, applied as
+ * yaw (about +Y), then pitch (about the turned X axis), then roll (about the turned Z axis).
+ * `scale`: uniform factor from the file's units to meters.
+ */
+export const PropTransformSchema = z.object({
+  position: PositionSchema,
+  rotation: vec3Of(orientationComponent),
+  scale: z.number().positive(),
+});
+
+/**
+ * A static model ("prop", ADR-074): a user-imported file shown as it is, in the pose it has in the
+ * file; it can be placed, turned and scaled but not posed. As for a figure's model, only the
+ * reference is stored. `size` is the file's bounding-box size in its own units, measured on import,
+ * so a device without the file can still draw a placeholder of the right size. The scale is clamped
+ * on read (`clampPropScale`).
+ */
+export const ScenePropSchema = z
+  .object({
+    id: SceneObjectIdSchema,
+    name: z
+      .string()
+      .trim()
+      .min(1)
+      .max(PROP_NAME_MAX_LENGTH)
+      .refine((name) => !hasControlCharacters(name), "Control characters are not allowed"),
+    model: MannequinModelRefSchema,
+    size: z
+      .tuple([fileSizeComponent, fileSizeComponent, fileSizeComponent])
+      .refine((size) => Math.max(...size) > 0, "Expected a model with a non-empty size"),
+    transform: PropTransformSchema,
+    visible: z.boolean().default(true),
+    locked: z.boolean().default(false),
+  })
+  .transform((prop) => ({
+    ...prop,
+    transform: { ...prop.transform, scale: clampPropScale(prop.size, prop.transform.scale) },
+  }));
+
 export const SceneLightSchema = z.object({
   id: SceneObjectIdSchema,
   name: z.string().trim().min(1).max(LIGHT_NAME_MAX_LENGTH),
@@ -257,12 +321,14 @@ export const SceneDocumentSchema = z
     version: z.literal(SCENE_VERSION),
     mannequins: z.array(SceneMannequinSchema).max(MAX_MANNEQUINS_PER_SCENE),
     lights: z.array(SceneLightSchema).max(MAX_LIGHTS_PER_SCENE),
+    /** Static models (v2, ADR-074). */
+    props: z.array(ScenePropSchema).max(MAX_PROPS_PER_SCENE).default([]),
     environment: SceneEnvironmentSchema,
     camera: SceneCameraSchema,
     lock: SceneLockSchema,
   })
   .superRefine((doc, ctx) => {
-    // Ids must be unique across figures and lights (selection and undo refer to them).
+    // Ids must be unique across figures, lights and props (selection and undo refer to them).
     const seen = new Set<string>();
     const check = (id: string, path: (string | number)[]) => {
       if (seen.has(id)) ctx.addIssue({ code: "custom", message: `Duplicate id "${id}"`, path });
@@ -270,6 +336,7 @@ export const SceneDocumentSchema = z
     };
     doc.mannequins.forEach((mannequin, index) => check(mannequin.id, ["mannequins", index, "id"]));
     doc.lights.forEach((light, index) => check(light.id, ["lights", index, "id"]));
+    doc.props.forEach((prop, index) => check(prop.id, ["props", index, "id"]));
   });
 
 export type SceneDocument = z.output<typeof SceneDocumentSchema>;
@@ -277,6 +344,8 @@ export type SceneDocument = z.output<typeof SceneDocumentSchema>;
 export type SceneDocumentInput = z.input<typeof SceneDocumentSchema>;
 export type SceneMannequin = SceneDocument["mannequins"][number];
 export type SceneLight = SceneDocument["lights"][number];
+export type SceneProp = SceneDocument["props"][number];
+export type PropTransform = SceneProp["transform"];
 export type SceneEnvironment = SceneDocument["environment"];
 export type SceneCamera = SceneDocument["camera"];
 export type SceneLock = SceneDocument["lock"];
