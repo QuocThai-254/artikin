@@ -57,7 +57,7 @@
   <table class="meta">
     <tr><td><b>Website</b></td><td><a href="https://artikin.vercel.app">https://artikin.vercel.app</a></td></tr>
     <tr><td><b>Mã nguồn</b></td><td><a href="https://github.com/QuocThai-254/artikin">https://github.com/QuocThai-254/artikin</a></td></tr>
-    <tr><td><b>Phiên bản</b></td><td>02/12/2026 · v1, v1.1 (import model riêng, nhận nhiều kiểu tên xương, bản sao model trong tài khoản), khuôn mặt theo preset, My presets, trợ lý AI có guardrail, key Gemini riêng</td></tr>
+    <tr><td><b>Phiên bản</b></td><td>02/12/2026 · v1, v1.1 (import model riêng, nhận nhiều kiểu tên xương, model tĩnh, bản sao model trong tài khoản), khuôn mặt theo preset, My presets, trợ lý AI có guardrail, key Gemini riêng</td></tr>
     <tr><td><b>Tài liệu gốc</b></td><td><code>docs/ARCHITECTURE.md</code>, <code>docs/USER_GUIDE.md</code> và <code>docs/diagrams/</code> trong repo (tiếng Anh)</td></tr>
   </table>
 </div>
@@ -81,13 +81,13 @@
     <li><a href="#s14">Dữ liệu được kiểm tra thế nào</a></li>
     <li><a href="#s15">Bạn tự kiểm tra thế nào</a></li>
   </ol>
-  <p class="muted">Tài liệu có 23 hình:</p>
+  <p class="muted">Tài liệu có 24 hình:</p>
   <ul class="muted">
-    <li>Hình 8, 13, 14, 15, 20 và 23 được vẽ riêng cho tài liệu này.</li>
-    <li>Hình 6, 9, 11, 12 và 16 là ảnh chụp từ <code>docs/screenshots/</code>.</li>
+    <li>Hình 9, 14, 15, 16, 21 và 24 được vẽ riêng cho tài liệu này.</li>
+    <li>Hình 6, 8, 10, 12, 13 và 17 là ảnh chụp từ <code>docs/screenshots/</code>.</li>
     <li>Các hình còn lại có trong repo, thư mục <code>docs/diagrams/</code>.</li>
   </ul>
-  <p class="muted">Bản cập nhật 02/12/2026: import GLB nhận thêm nhiều kiểu tên xương và báo lỗi rõ hơn; model có thể giữ bản sao riêng trong tài khoản để mở trên máy khác (mục 6, 12, 13, 14; vẽ lại Hình 3, 7, 19, 20, 21 và 22). Bản 01/12/2026 thêm sơ đồ luồng xử lý một tin nhắn trong code (mục 9, Hình 15). Bản 30/11/2026 thêm trợ lý AI (mục 8), kiến trúc AI và guardrail (mục 9), chức năng dùng key Gemini riêng khi hết lượt, và hướng dẫn sử dụng <code>docs/USER_GUIDE.md</code>. Bản 27/11/2026 thêm khuôn mặt cho hình nhân (mục 5) và My presets (mục 7). Các chỗ mới được đánh dấu <span class="new">MỚI</span>.</p>
+  <p class="muted">Bản cập nhật 02/12/2026: import GLB nhận thêm nhiều kiểu tên xương và báo lỗi rõ hơn; file không tạo dáng được vẫn thêm vào cảnh dưới dạng model tĩnh; model có thể giữ bản sao riêng trong tài khoản để mở trên máy khác (mục 6, 12, 13, 14; Hình 8 mới; vẽ lại Hình 3, 7, 20, 21, 22 và 23). Bản 01/12/2026 thêm sơ đồ luồng xử lý một tin nhắn trong code (mục 9, Hình 16). Bản 30/11/2026 thêm trợ lý AI (mục 8), kiến trúc AI và guardrail (mục 9), chức năng dùng key Gemini riêng khi hết lượt, và hướng dẫn sử dụng <code>docs/USER_GUIDE.md</code>. Bản 27/11/2026 thêm khuôn mặt cho hình nhân (mục 5) và My presets (mục 7). Các chỗ mới được đánh dấu <span class="new">MỚI</span>.</p>
 </div>
 
 <section id="s1" class="page">
@@ -118,7 +118,7 @@
     <tr><td>Đăng nhập</td><td>Better Auth: email và mật khẩu; GitHub/Google tùy chọn</td></tr>
     <tr><td>Database</td><td>PostgreSQL qua Drizzle ORM: Neon khi chạy thật, PGlite (Postgres nhúng) khi chạy trên máy</td></tr>
     <tr><td>AI <span class="new">MỚI</span></td><td>Router tự viết (supervisor + 2 agent), không dùng LangGraph hay LangChain (mục 9). API Chat Completions chuẩn OpenAI, gọi thẳng bằng <code>fetch</code>, không cần SDK. Dùng được với Gemini, OpenRouter, Groq hoặc endpoint tương thích bất kỳ.</td></tr>
-    <tr><td>Kiểm thử</td><td>Vitest (1.094 unit test), Playwright (test end-to-end, gồm server AI giả lập), axe (trợ năng)</td></tr>
+    <tr><td>Kiểm thử</td><td>Vitest (1.163 unit test), Playwright (test end-to-end, gồm server AI giả lập), axe (trợ năng)</td></tr>
     <tr><td>Host</td><td>GitHub · Vercel Hobby (kèm Blob, tùy chọn) · Neon Free · Google AI Studio (tùy chọn)</td></tr>
   </table>
   </div>
@@ -134,7 +134,7 @@
     <li><b>Chỉnh một workspace.</b> Autosave gửi thay đổi lên server; server kiểm tra rồi ghi vào database (mục 11 và 14).</li>
     <li><b>Lưu hình nhân thành preset riêng</b> để dùng lại ở workspace khác, máy khác (mục 7).</li>
     <li><b>Hỏi trợ lý AI</b> cách dùng, hoặc <b>gửi ảnh để dựng pose</b> cho hình nhân (mục 8). <span class="new">MỚI</span></li>
-    <li><b>Import model riêng</b> (tùy chọn). File nằm trong trình duyệt. Nếu đã đăng nhập, bạn có thể giữ một bản sao riêng trong tài khoản, để mở workspace trên máy khác vẫn thấy model (mục 6). <span class="new">MỚI</span></li>
+    <li><b>Import model riêng</b> (tùy chọn). File nằm trong trình duyệt. Nếu đã đăng nhập, bạn có thể giữ một bản sao riêng trong tài khoản, để mở workspace trên máy khác vẫn thấy model. File không tạo dáng được vẫn thêm vào cảnh dưới dạng model tĩnh (mục 6). <span class="new">MỚI</span></li>
   </ol>
 </section>
 
@@ -178,12 +178,12 @@
     <tr><td></td><td>Dashboard</td><td>Tạo, đổi tên, nhân bản, xóa workspace qua API client</td></tr>
     <tr><td></td><td>Editor · store</td><td>Nguồn dữ liệu duy nhất của editor (scene, camera, đối tượng đang chọn, khóa). Mọi action ép tư thế vào biên độ khớp và chặn khi đang khóa.</td></tr>
     <tr><td></td><td>Editor · canvas</td><td>Hình nhân 51 xương có khuôn mặt theo preset, vòng xoay FK, tay kéo IK, đèn và bóng (có cache), camera, chụp ảnh</td></tr>
-    <tr><td></td><td>Editor · panel</td><td>Toolbar, khóa, outliner, panel khớp / hình nhân / đèn / cảnh, preset (Pose · Hands · Body · Mine)</td></tr>
+    <tr><td></td><td>Editor · panel</td><td>Toolbar, khóa, outliner, panel khớp / hình nhân / đèn / cảnh / model tĩnh, preset (Pose · Hands · Body · Mine)</td></tr>
     <tr><td></td><td>My presets</td><td>Tab Mine, hộp thoại "Save as my preset…", nhóm My presets trong Add figure</td></tr>
     <tr><td></td><td>Assistant panel <span class="new">MỚI</span></td><td>Khung chat cạnh vùng 3D: hỏi đáp, đính kèm ảnh, overlay khung xương, nút Apply. Ảnh được thu nhỏ trước khi gửi.</td></tr>
     <tr><td></td><td>Bộ dựng pose <span class="new">MỚI</span></td><td><code>lib/pose-estimation</code>: biến 27 điểm khớp thành pose cho đúng bộ xương của hình nhân đang chọn</td></tr>
     <tr><td></td><td>Persistence</td><td>Nháp của khách, autosave lên cloud, chuyển nháp khách lên cloud</td></tr>
-    <tr><td></td><td>Model import</td><td>Đọc, kiểm tra và lưu VRM/GLB trong IndexedDB; nhận 9 kiểu tên xương của GLB <span class="new">MỚI</span>; tải bản sao lên tài khoản hoặc tải về máy này, kiểm tra SHA-256 <span class="new">MỚI</span></td></tr>
+    <tr><td></td><td>Model import</td><td>Đọc, kiểm tra và lưu VRM/GLB trong IndexedDB; nhận 9 kiểu tên xương của GLB <span class="new">MỚI</span>; model tĩnh cho file không tạo dáng được <span class="new">MỚI</span>; tải bản sao lên tài khoản hoặc tải về máy này, kiểm tra SHA-256 <span class="new">MỚI</span></td></tr>
     <tr><td>Vercel</td><td>CDN</td><td>Phát file tĩnh</td></tr>
     <tr><td></td><td><code>proxy.ts</code></td><td>Chỉ xem có cookie phiên hay không để chuyển hướng; không đụng database, không phải lớp bảo mật</td></tr>
     <tr><td></td><td>Trang động</td><td><code>/workspaces</code>, <code>/editor/[id]</code></td></tr>
@@ -197,8 +197,8 @@
     <tr><td></td><td>Assistant service <span class="new">MỚI</span></td><td>Guardrail, supervisor, agent hướng dẫn, agent pose, chuỗi model dự phòng, giới hạn lượt dùng, key Gemini riêng, chặn theo vùng</td></tr>
     <tr><td></td><td>Model library service <span class="new">MỚI</span></td><td>Kiểm tra quyền sở hữu, giới hạn 5 model và 400 MB mỗi người, trần của cả site, bộ đếm theo tháng, ký link có hạn</td></tr>
     <tr><td>Dùng chung</td><td><code>lib/scene</code>, <code>lib/mannequin</code></td><td>Schema scene, xương, biên độ khớp, FK/IK, mesh và khuôn mặt, preset</td></tr>
-    <tr><td>Neon</td><td>PostgreSQL</td><td>10 bảng (Hình 21 và 22)</td></tr>
-    <tr><td></td><td>Blob <span class="new">MỚI</span></td><td>Kho file Private (tùy chọn): bản sao model ở <code>models/&lt;user id&gt;/&lt;SHA-256&gt;.glb</code>; chỉ server cấp link, link hết hạn sau 15–30 phút</td></tr>
+    <tr><td>Neon</td><td>PostgreSQL</td><td>10 bảng (Hình 22 và 23)</td></tr>
+    <tr><td></td><td>Blob <span class="new">MỚI</span></td><td>Kho file Private (tùy chọn): bản sao model ở <code>models/&lt;user id&gt;/&lt;SHA-256&gt;.glb</code>; chỉ server cấp link: link tải lên hết hạn sau 30 phút, link tải về sau 2 phút</td></tr>
     <tr><td>Bên ngoài</td><td>Dịch vụ AI <span class="new">MỚI</span></td><td>Gemini, OpenRouter hoặc Groq, chỉ nhận tin nhắn và ảnh của trợ lý</td></tr>
   </table>
 </section>
@@ -261,12 +261,26 @@
   </ul>
   <figure><img src="../diagrams/09-model-import.png" alt="" style="max-height: 180mm;"><figcaption>Hình 7 · Import model riêng</figcaption></figure>
   <div class="keep">
+  <h3>Model tĩnh: file không tạo dáng được <span class="new">MỚI</span></h3>
+  <p><b>Mục đích:</b> file không có bộ xương humanoid, hoặc có xương nhưng tên lạ (ví dụ model đứng yên một tư thế, kiểu "LookUp"), vẫn đặt được vào cảnh để làm vật tham chiếu khi vẽ.</p>
+  <ul>
+    <li><b>Cách thêm:</b> khi import báo lỗi "no skeleton" hoặc "unsupported rig", hộp thoại đề nghị <i>Import as a static model</i>. Cũng có thể vào Add figure → <i>Import a static model…</i>, hoặc thêm lại một file đã lưu trong Saved models.</li>
+    <li><b>Hiển thị:</b> giữ nguyên tư thế có sẵn trong file, kèm vật liệu và bóng đổ. Tối đa 8 model tĩnh mỗi cảnh, nằm trong nhóm <b>Models</b> của Scene panel.</li>
+    <li><b>Chỉnh:</b> công cụ Move kéo model trên sàn (giữ Shift để nâng lên, hạ xuống), vòng trên sàn để xoay. Panel có tên, chiều cao (tỉ lệ đều), vị trí, <i>Drop to floor</i>, Turn / Tilt / Roll, ẩn, khóa, nhân bản và xóa.</li>
+    <li><b>Khóa:</b> khóa pose (phím L) khóa luôn model tĩnh; mỗi model cũng có khóa riêng.</li>
+    <li><b>Không làm:</b> không tạo dáng được; preset, mirror, IK và trợ lý chỉ tác động lên hình nhân. Phím F chưa đóng khung model tĩnh.</li>
+    <li><b>File:</b> được tìm giống model của hình nhân: máy này → bản sao trong tài khoản → không có thì hiện một hộp khung có tên, đúng chỗ và đúng kích thước.</li>
+    <li><b>Dữ liệu:</b> scene lên phiên bản 2 (thêm mảng <code>props</code>), workspace và nháp cũ tự nâng cấp khi mở. Tab cũ còn mở từ trước lần deploy sẽ được báo tải lại trang, và server từ chối bản lưu có thể làm mất model tĩnh. Cảnh có model tĩnh không gửi thumbnail.</li>
+  </ul>
+  </div>
+  <figure><img src="../screenshots/model-import/12-static-model-placed.png" alt="" style="max-height: 115mm;"><figcaption>Hình 8 · Model tĩnh trong cảnh: nhóm Models bên trái, panel vị trí và góc xoay bên phải, vòng xoay trên sàn</figcaption></figure>
+  <div class="keep">
   <h3>Bản sao riêng trong tài khoản <span class="new">MỚI</span></h3>
   <p><b>Mục đích:</b> import model trên điện thoại thì mở workspace trên laptop vẫn thấy model, và ngược lại.</p>
   <ol>
     <li><b>Tải lên</b> (chỉ khi đã đăng nhập): hộp thoại import có ô <i>Keep a private copy in my account</i>, bật sẵn và được nhớ theo từng máy. Import xong, trình duyệt xin server một link tải lên có chữ ký (hạn 30 phút, đúng kích thước file), gửi thẳng file lên Blob rồi báo server kiểm tra kích thước. File không đi qua function, nên không vướng giới hạn 4,5 MB của Vercel. Tải lên lỗi thì model vẫn dùng được trên máy này, và có nút <i>Retry upload</i>.</li>
     <li><b>Model đã import trước đây</b> không bao giờ tự tải lên, vì lúc đó hộp thoại đã hứa "never uploaded". Muốn đưa lên, bấm <i>Keep in my account</i> trong mục Body model của hình nhân, hoặc trong Saved models.</li>
-    <li><b>Máy khác:</b> mở workspace mà máy đó chưa có file thì editor tìm trong tài khoản và tải về bằng link có hạn 15 phút, có thanh tiến độ và nút Cancel. File phải có SHA-256 trùng id, rồi được lưu vào IndexedDB và hiển thị. Nếu tải thẳng lỗi mạng thì thử lại 1 lần qua server.</li>
+    <li><b>Máy khác:</b> mở workspace mà máy đó chưa có file thì editor tìm trong tài khoản và tải về bằng link có hạn 2 phút, có thanh tiến độ và nút Cancel. File phải có SHA-256 trùng id, rồi được lưu vào IndexedDB và hiển thị. Nếu tải thẳng lỗi mạng thì thử lại 1 lần qua server.</li>
     <li><b>Saved models</b> gộp model trên máy này và trong tài khoản, có nhãn cho từng nơi và dung lượng đã dùng. Các nút: Use, Download, Keep in my account, Remove from this device, Delete from my account.</li>
     <li><b>Riêng tư:</b> store ở chế độ Private; chỉ server cấp link, và chỉ cho chủ tài khoản. Không ai khác xem hay liệt kê được file. Người dùng tự chịu trách nhiệm về bản quyền của model.</li>
   </ol>
@@ -297,8 +311,8 @@
     <li><b>API:</b> <code>GET</code>/<code>POST /api/presets</code>, <code>PATCH</code> (đổi tên) và <code>DELETE /api/presets/:id</code>; preset của người khác trả 404.</li>
     <li><b>Tiết kiệm free tier:</b> mở editor không gọi API; danh sách chỉ tải khi mở tab Mine hoặc Add figure, rồi giữ trong bộ nhớ.</li>
   </ul>
-  <figure><img src="figures/h14-my-presets.png" alt="" style="max-height: 150mm;"><figcaption>Hình 8 · Lưu và dùng lại preset riêng</figcaption></figure>
-  <figure><div class="pair"><img src="../screenshots/presets/my-presets-panel.png" alt=""><img src="../screenshots/presets/my-presets-save-dialog.png" alt=""></div><figcaption>Hình 9 · Tab Mine (trái) và hộp thoại "Save as my preset" (phải)</figcaption></figure>
+  <figure><img src="figures/h14-my-presets.png" alt="" style="max-height: 150mm;"><figcaption>Hình 9 · Lưu và dùng lại preset riêng</figcaption></figure>
+  <figure><div class="pair"><img src="../screenshots/presets/my-presets-panel.png" alt=""><img src="../screenshots/presets/my-presets-save-dialog.png" alt=""></div><figcaption>Hình 10 · Tab Mine (trái) và hộp thoại "Save as my preset" (phải)</figcaption></figure>
 </section>
 
 <section id="s8" class="page">
@@ -340,7 +354,7 @@
     </li>
     <li><b>Unsupported</b> <span class="new">MỚI</span>: trả câu cố định "không hỗ trợ" do server viết sẵn, không gọi model thứ hai (mục 9).</li>
   </ul>
-  <figure><img src="../diagrams/10-ai-assistant.png" alt="" style="max-height: 175mm;"><figcaption>Hình 10 · Một lượt hỏi của trợ lý, từ trình duyệt tới các model</figcaption></figure>
+  <figure><img src="../diagrams/10-ai-assistant.png" alt="" style="max-height: 175mm;"><figcaption>Hình 11 · Một lượt hỏi của trợ lý, từ trình duyệt tới các model</figcaption></figure>
 
   <h3>Từ tọa độ đến dáng của hình nhân</h3>
   <ul>
@@ -366,7 +380,7 @@
       </ul>
     </li>
   </ul>
-  <figure><div class="trio"><img src="figures/assistant-consent.png" alt=""><img src="figures/assistant-guide.png" alt=""><img src="figures/assistant-pose.png" alt=""></div><figcaption>Hình 11 · Panel trợ lý: thông báo lần đầu (trái), câu trả lời hướng dẫn (giữa), ảnh → pose (phải). Ảnh chụp với server AI giả lập.</figcaption></figure>
+  <figure><div class="trio"><img src="figures/assistant-consent.png" alt=""><img src="figures/assistant-guide.png" alt=""><img src="figures/assistant-pose.png" alt=""></div><figcaption>Hình 12 · Panel trợ lý: thông báo lần đầu (trái), câu trả lời hướng dẫn (giữa), ảnh → pose (phải). Ảnh chụp với server AI giả lập.</figcaption></figure>
 
   <div class="keep">
   <h3>Chuỗi model và dự phòng</h3>
@@ -402,7 +416,7 @@
     <li>Guardrail, đăng nhập và chặn theo vùng vẫn áp dụng như cũ.</li>
   </ul>
   </div>
-  <figure><img src="figures/assistant-own-key.png" alt="" style="max-height: 108mm;"><figcaption>Hình 12 · Hộp thoại "Use your own Gemini key" khi hết lượt miễn phí. Ảnh chụp với server AI giả lập.</figcaption></figure>
+  <figure><img src="figures/assistant-own-key.png" alt="" style="max-height: 108mm;"><figcaption>Hình 13 · Hộp thoại "Use your own Gemini key" khi hết lượt miễn phí. Ảnh chụp với server AI giả lập.</figcaption></figure>
 </section>
 
 <section id="s9" class="page">
@@ -422,7 +436,7 @@
     <li><b>Không lưu trạng thái:</b> server không giữ hội thoại; trình duyệt gửi kèm vài lượt gần nhất.</li>
     <li><b>Không có tool calling:</b> model không tự gọi hàm hay sửa scene. Mọi thay đổi trên scene đều do người dùng bấm nút (<b>Apply</b>, <b>Add as new figure</b>…).</li>
   </ul>
-  <figure><img src="figures/h17-ai-pattern.png" alt="" style="max-height: 128mm;"><figcaption>Hình 13 · Kiến trúc AI: ô cam là bước gọi model, ô xanh là code, ô đỏ là câu trả lời cố định</figcaption></figure>
+  <figure><img src="figures/h17-ai-pattern.png" alt="" style="max-height: 128mm;"><figcaption>Hình 14 · Kiến trúc AI: ô cam là bước gọi model, ô xanh là code, ô đỏ là câu trả lời cố định</figcaption></figure>
 
   <div class="keep">
   <h3>Vì sao không dùng LangGraph</h3>
@@ -478,11 +492,11 @@ const assistant = new StateGraph(State)
     <tr><td>4 · Trình duyệt</td><td>Chỉ hiển thị Markdown an toàn (không HTML, không link). Lượt bị từ chối không được gửi lại làm lịch sử.</td><td>Chèn mã độc vào giao diện; cài lệnh qua nhiều lượt</td></tr>
   </table>
   <p>Các lớp có sẵn từ trước vẫn giữ nguyên: bắt buộc đăng nhập, giới hạn lượt mỗi ngày, chặn theo vùng, giới hạn kích thước, không lưu hội thoại. Request dùng key riêng của người dùng (mục 8) cũng đi qua đủ các lớp này.</p>
-  <figure><img src="figures/h18-guardrails.png" alt="" style="max-height: 185mm;"><figcaption>Hình 14 · Đường đi của một tin nhắn qua các lớp guardrail</figcaption></figure>
+  <figure><img src="figures/h18-guardrails.png" alt="" style="max-height: 185mm;"><figcaption>Hình 15 · Đường đi của một tin nhắn qua các lớp guardrail</figcaption></figure>
 
   <div class="keep">
   <h3>Luồng xử lý một tin nhắn trong code <span class="new">MỚI</span></h3>
-  <p>Hình 15 đi đúng thứ tự các bước trong <code>service.ts</code> và <code>supervisor.ts</code>:</p>
+  <p>Hình 16 đi đúng thứ tự các bước trong <code>service.ts</code> và <code>supervisor.ts</code>:</p>
   <ul>
     <li><b>Kiểm tra ảnh trước tiên:</b> có ảnh mà site chưa bật đọc ảnh thì trả 503 <code>AI_NOT_CONFIGURED</code> ngay, chưa trừ lượt.</li>
     <li><b>Bộ lọc</b> (<code>prefilter.ts</code>) chặn thì trả câu từ chối cố định, không gọi LLM, không trừ lượt. Qua bộ lọc mới trừ 1 lượt chat; dựng dáng từ ảnh trừ thêm 1 lượt ảnh (dùng key riêng thì trừ vào giới hạn riêng).</li>
@@ -490,7 +504,7 @@ const assistant = new StateGraph(State)
     <li><b>JSON sai</b> (sau 1 lần thử lại) thì từ chối, không đoán. Nếu mọi model đều từ chối request thì trả lỗi 502, không dùng heuristic.</li>
   </ul>
   </div>
-  <figure><img src="figures/h19-message-routing.png" alt="" style="max-height: 165mm;"><figcaption>Hình 15 · Luồng xử lý một tin nhắn trong code: kiểm tra ảnh, bộ lọc, supervisor và heuristic dự phòng</figcaption></figure>
+  <figure><img src="figures/h19-message-routing.png" alt="" style="max-height: 165mm;"><figcaption>Hình 16 · Luồng xử lý một tin nhắn trong code: kiểm tra ảnh, bộ lọc, supervisor và heuristic dự phòng</figcaption></figure>
 
   <div class="keep">
   <h3>Ví dụ</h3>
@@ -506,7 +520,7 @@ const assistant = new StateGraph(State)
     <tr><td>Ảnh kèm câu "người này là ai?"</td><td>Lớp 1: <code>unsupported</code> → câu cố định</td></tr>
   </table>
   </div>
-  <figure><img src="figures/assistant-refusal.png" alt="" style="max-height: 118mm;"><figcaption>Hình 16 · Panel trợ lý trả câu từ chối cố định bằng tiếng Anh và tiếng Việt. Ảnh chụp với server AI giả lập.</figcaption></figure>
+  <figure><img src="figures/assistant-refusal.png" alt="" style="max-height: 118mm;"><figcaption>Hình 17 · Panel trợ lý trả câu từ chối cố định bằng tiếng Anh và tiếng Việt. Ảnh chụp với server AI giả lập.</figcaption></figure>
 
   <h3>Đã kiểm tra thế nào</h3>
   <ul>
@@ -538,7 +552,7 @@ const assistant = new StateGraph(State)
     <li>Trang cần đăng nhập gọi <code>requireSession()</code>: đọc cache, hết hạn thì đọc database. Nếu phiên đã bị thu hồi, trình duyệt được chuyển qua <code>/api/auth/session-expired</code> để xóa cookie rồi về <code>/sign-in</code>.</li>
     <li>Đăng xuất: xóa dòng session và các cookie.</li>
   </ul>
-  <figure><img src="../diagrams/06-sign-in-flow.png" alt=""><figcaption>Hình 17 · Đăng nhập và kiểm tra phiên</figcaption></figure>
+  <figure><img src="../diagrams/06-sign-in-flow.png" alt=""><figcaption>Hình 18 · Đăng nhập và kiểm tra phiên</figcaption></figure>
 </section>
 
 <section id="s11" class="page">
@@ -557,7 +571,7 @@ const assistant = new StateGraph(State)
     <li><b>Thumbnail:</b> WebP 320×200 (≤ 25 KB), tối đa 2 phút một lần. Dashboard tải ảnh qua URL riêng, trình duyệt cache 1 năm; khi ảnh đổi thì tham số <code>?v=</code> đổi theo.</li>
     <li><b>Chuyển nháp khách lên cloud:</b> bấm <i>Save to cloud</i>, đăng nhập, <code>POST /api/workspaces</code>, rồi xóa nháp. Nếu đã đủ 5 workspace, bạn chọn một workspace để thay.</li>
   </ul>
-  <figure><img src="../diagrams/11-cloud-autosave.png" alt=""><figcaption>Hình 18 · Autosave và xung đột</figcaption></figure>
+  <figure><img src="../diagrams/11-cloud-autosave.png" alt=""><figcaption>Hình 19 · Autosave và xung đột</figcaption></figure>
 </section>
 
 <section id="s12" class="page">
@@ -567,7 +581,7 @@ const assistant = new StateGraph(State)
     <li><b>Vercel build</b> chạy <code>npm run vercel-build</code>:
       <ul>
         <li>các bước: typecheck, <code>db:migrate</code> (chạy migration SQL vào Neon), rồi <code>next build</code>;</li>
-        <li>migration mới tự chạy ở lần deploy kế tiếp: <code>0001_figure_preset</code> tạo bảng preset, <code>0002_ai_usage</code> tạo bảng bộ đếm trợ lý, <code>0003_model_cloud</code> <span class="new">MỚI</span> tạo bảng <code>user_model</code> và <code>model_usage</code>;</li>
+        <li>migration mới tự chạy ở lần deploy kế tiếp: <code>0001_figure_preset</code> tạo bảng preset, <code>0002_ai_usage</code> tạo bảng bộ đếm trợ lý, <code>0003_model_cloud</code> <span class="new">MỚI</span> tạo bảng <code>user_model</code> và <code>model_usage</code>, <code>0004_model_cloud_tombstones</code> giữ chỗ của model vừa xóa cho tới khi link tải lên hết hạn;</li>
         <li>nếu build lỗi, bản đang chạy vẫn giữ nguyên.</li>
       </ul>
     </li>
@@ -584,7 +598,7 @@ const assistant = new StateGraph(State)
     <li><b>Tên miền:</b> chỉ <code>https://artikin.vercel.app</code> là công khai; các URL phụ đòi đăng nhập Vercel.</li>
     <li><b>Bản Preview</b> (nhánh khác <code>main</code>): build dừng ở bước <code>db:migrate</code> vì Preview không có database. Điều này là cố ý. Nên bật <i>Ignored Build Step = Only build production</i>.</li>
   </ul>
-  <figure><img src="../diagrams/12-deployment.png" alt="" style="max-height: 150mm;"><figcaption>Hình 19 · Build và deploy</figcaption></figure>
+  <figure><img src="../diagrams/12-deployment.png" alt="" style="max-height: 150mm;"><figcaption>Hình 20 · Build và deploy</figcaption></figure>
   <div class="keep">
   <h3>Bật bản sao model trong tài khoản (owner làm 1 lần) <span class="new">MỚI</span></h3>
   <ol>
@@ -611,7 +625,7 @@ const assistant = new StateGraph(State)
 
 <section id="s13" class="page">
   <h2>13. Dữ liệu lưu ở đâu</h2>
-  <figure><img src="figures/h10-data-map.png" alt=""><figcaption>Hình 20 · Dữ liệu nằm ở đâu</figcaption></figure>
+  <figure><img src="figures/h10-data-map.png" alt=""><figcaption>Hình 21 · Dữ liệu nằm ở đâu</figcaption></figure>
   <table>
     <thead><tr><th>Dữ liệu</th><th>Nơi lưu</th><th>Ghi chú</th></tr></thead>
     <tr><td>Tài khoản</td><td>Neon <code>user</code></td><td>Tên, email (không trùng)</td></tr>
@@ -628,14 +642,15 @@ const assistant = new StateGraph(State)
     <tr><td>Nháp khách, chất lượng hiển thị</td><td>localStorage (<code>artikin:draft:v1</code>, <code>artikin:prefs:v1</code>)</td><td>Chỉ trên máy đó</td></tr>
     <tr><td>Lệnh chuyển nháp lên cloud</td><td>sessionStorage (<code>artikin:import-intent</code>)</td><td>Dùng 1 lần, hạn 30 phút</td></tr>
     <tr><td>Model VRM/GLB</td><td>IndexedDB <code>artikin-models</code></td><td>Tối đa 200 MB mỗi file; xóa bằng <i>Remove from this device</i></td></tr>
+    <tr><td>Model tĩnh trong cảnh <span class="new">MỚI</span></td><td>Mảng <code>props</code> trong <code>scene</code> của workspace (Neon) hoặc nháp khách</td><td>Tối đa 8 mỗi cảnh. Chỉ lưu tham chiếu file (id SHA-256, tên), kích thước, vị trí, góc xoay, tỉ lệ, ẩn và khóa; file nằm ở IndexedDB hoặc bản sao trong tài khoản, như model của hình nhân.</td></tr>
     <tr><td>Bản sao model trong tài khoản <span class="new">MỚI</span></td><td>Blob (Private), <code>models/&lt;user id&gt;/&lt;SHA-256&gt;.glb</code></td><td>Chỉ khi người dùng chọn giữ bản sao; chỉ chủ tài khoản tải về được; xóa bằng <i>Delete from my account</i>. Xóa user trong Neon không tự xóa file: owner xóa thư mục <code>models/&lt;user id&gt;/</code> trong store.</td></tr>
-    <tr><td>Danh sách model trong tài khoản <span class="new">MỚI</span></td><td>Neon <code>user_model</code></td><td>id (SHA-256), tên, định dạng, kích thước, trạng thái (đang tải lên / sẵn sàng); tối đa 5 model, 400 MB mỗi người; xóa user thì dòng bị xóa theo</td></tr>
+    <tr><td>Danh sách model trong tài khoản <span class="new">MỚI</span></td><td>Neon <code>user_model</code></td><td>id (SHA-256), tên, định dạng, kích thước, trạng thái (đang tải lên / sẵn sàng / đã xóa nhưng còn được tính tới khi link tải lên hết hạn); tối đa 5 model, 400 MB mỗi người; xóa user thì dòng bị xóa theo</td></tr>
     <tr><td>Bộ đếm bản sao model <span class="new">MỚI</span></td><td>Neon <code>model_usage</code></td><td>Số lượt tải lên và số byte tải về mỗi tháng, theo người dùng và cả site; chỉ chứa số đếm</td></tr>
     <tr><td>Lựa chọn giữ bản sao <span class="new">MỚI</span></td><td>localStorage (<code>artikin:model-copy:v1</code>)</td><td>Nhớ ô <i>Keep a private copy</i> theo từng máy</td></tr>
     <tr><td>Secret, key AI, chuỗi kết nối database</td><td>Biến môi trường Vercel</td><td>Lưu mã hóa, không nằm trong code, không bao giờ gửi xuống trình duyệt</td></tr>
   </table>
-  <figure><img src="../diagrams/04-data-model.png" alt=""><figcaption>Hình 21 · Mô hình dữ liệu</figcaption></figure>
-  <figure><img src="../diagrams/05-standalone-tables.png" alt="" style="max-width: 85%;"><figcaption>Hình 22 · Các bảng độc lập: verification, rate_limit, ai_usage, model_usage</figcaption></figure>
+  <figure><img src="../diagrams/04-data-model.png" alt=""><figcaption>Hình 22 · Mô hình dữ liệu</figcaption></figure>
+  <figure><img src="../diagrams/05-standalone-tables.png" alt="" style="max-width: 85%;"><figcaption>Hình 23 · Các bảng độc lập: verification, rate_limit, ai_usage, model_usage</figcaption></figure>
 </section>
 
 <section id="s14" class="page">
@@ -655,6 +670,7 @@ const assistant = new StateGraph(State)
         <li>đúng schema (zod) không: cấu trúc scene, tên 1–60 ký tự, thumbnail là ảnh PNG/JPEG/WebP; không thì <b>400</b>;</li>
         <li>kích thước: scene tối đa 256 KB, thumbnail tối đa 300 KB; vượt thì <b>413</b>;</li>
         <li>chuẩn hóa: nâng cấp phiên bản cũ, bỏ trường lạ, <b>ép tư thế vào biên độ lần nữa</b>;</li>
+        <li>bản lưu từ trang cũ (scene phiên bản cũ hơn) bị từ chối nếu sẽ làm mất model tĩnh, kèm lời nhắn tải lại trang (<b>400</b>) <span class="new">MỚI</span>;</li>
         <li>workspace của người khác hoặc không tồn tại thì <b>404</b>; đã bị sửa ở nơi khác thì <b>409</b>;</li>
         <li>tạo hoặc nhân bản: khóa dòng <code>user</code> trong một transaction rồi mới đếm, nên không bao giờ vượt 5 workspace (<b>409</b>).</li>
       </ul>
@@ -701,13 +717,14 @@ const assistant = new StateGraph(State)
     <tr><td>Khóa dòng <code>user</code> rồi đếm: tối đa 5 model, 400 MB mỗi người; trần 900 MB cả site</td><td>409 <code>MODEL_LIMIT_REACHED</code> · 409 <code>MODEL_STORAGE_FULL</code></td></tr>
     <tr><td>Còn lượt tải lên và dung lượng tải về của tháng</td><td>429 <code>MODEL_UPLOAD_QUOTA_REACHED</code> · 429 <code>MODEL_DOWNLOAD_QUOTA_REACHED</code></td></tr>
     <tr><td>Đường dẫn file do server tự tạo (<code>models/&lt;user id&gt;/&lt;id&gt;.glb</code>); link có chữ ký, có hạn, đúng kích thước, không ghi đè</td><td>Link sai hoặc hết hạn bị từ chối</td></tr>
+    <tr><td>Đổi kích thước khi chỗ giữ cũ còn hiệu lực; xác nhận quá 10 lần cho một chỗ giữ</td><td>409 <code>MODEL_SIZE_CONFLICT</code> · 429 <code>MODEL_COMPLETE_LIMIT_REACHED</code></td></tr>
     <tr><td>Khi xác nhận tải lên: file có thật và đúng kích thước đã báo</td><td>409 <code>MODEL_UPLOAD_INCOMPLETE</code> · 422 <code>MODEL_SIZE_MISMATCH</code> (file bị xóa)</td></tr>
     <tr><td>Model của người khác hoặc không tồn tại</td><td>404 (riêng lệnh xóa trả 204 và không xóa gì)</td></tr>
     <tr><td>Trình duyệt, khi tải về: SHA-256 của file phải trùng id</td><td>Bỏ file, báo lỗi</td></tr>
   </table>
   </div>
   <p><b>Kiểm tra khác:</b> giới hạn tần suất đăng nhập; chặn request từ tên miền lạ; chặn chuyển hướng tới trang ngoài sau khi đăng nhập; không tự liên kết tài khoản OAuth với tài khoản mật khẩu; nháp khách được kiểm tra lại khi mở; file model được kiểm tra khi import.</p>
-  <figure><img src="figures/h13-validation-layers.png" alt="" style="max-height: 200mm;"><figcaption>Hình 23 · Các lớp kiểm tra dữ liệu (ví dụ lưu workspace)</figcaption></figure>
+  <figure><img src="figures/h13-validation-layers.png" alt="" style="max-height: 200mm;"><figcaption>Hình 24 · Các lớp kiểm tra dữ liệu (ví dụ lưu workspace)</figcaption></figure>
 </section>
 
 <section id="s15" class="page">
@@ -745,7 +762,7 @@ FROM user_model WHERE status = 'ready' GROUP BY user_id;
 -- Dọn bộ đếm trợ lý cũ hơn 30 ngày (khi muốn)
 DELETE FROM ai_usage WHERE day &lt; current_date - 30;
 
--- Migration đã chạy (0000_init, 0001_figure_preset, 0002_ai_usage, 0003_model_cloud)
+-- Migration đã chạy (0000_init … 0004_model_cloud_tombstones)
 SELECT id, created_at FROM drizzle.__drizzle_migrations ORDER BY id;</code></pre>
   <h3>Trợ lý AI <span class="new">MỚI</span></h3>
   <ul>
@@ -757,11 +774,11 @@ SELECT id, created_at FROM drizzle.__drizzle_migrations ORDER BY id;</code></pre
   </ul>
   <h3>Kiểm tra code (trên máy, trong thư mục <code>artikin</code>)</h3>
   <ul>
-    <li><code>npm run verify</code>: kiểm tra lockfile, lint, typecheck, 1.094 unit test, build.</li>
-    <li><code>npm run test:e2e</code>: test end-to-end, gồm 12 kịch bản My presets, 21 kịch bản trợ lý (chỉ chạy với server AI giả lập, không gọi API thật) và các kịch bản bản sao model (với kho file giả lập trên máy).</li>
+    <li><code>npm run verify</code>: kiểm tra lockfile, lint, typecheck, 1.163 unit test, build.</li>
+    <li><code>npm run test:e2e</code>: test end-to-end, gồm 12 kịch bản My presets, 21 kịch bản trợ lý (chỉ chạy với server AI giả lập, không gọi API thật) các kịch bản bản sao model (với kho file giả lập trên máy) và model tĩnh.</li>
     <li>Mỗi lần deploy, Vercel chạy lại typecheck, migration và build.</li>
   </ul>
-  <p class="muted">Tài liệu gốc (tiếng Anh) trong repo: <code>docs/ARCHITECTURE.md</code> (73 quyết định thiết kế; ADR-063…071 cho bộ dựng pose và trợ lý AI, ADR-072 cho tên xương GLB, ADR-073 cho bản sao model trong tài khoản), <code>docs/USER_GUIDE.md</code> (hướng dẫn sử dụng), <code>docs/diagrams/</code> (12 sơ đồ), <code>README.md</code> (mục "AI assistant", "Free hosting" và "Model library").</p>
+  <p class="muted">Tài liệu gốc (tiếng Anh) trong repo: <code>docs/ARCHITECTURE.md</code> (74 quyết định thiết kế; ADR-063…071 cho bộ dựng pose và trợ lý AI, ADR-072 cho tên xương GLB, ADR-073 cho bản sao model trong tài khoản, ADR-074 cho model tĩnh), <code>docs/USER_GUIDE.md</code> (hướng dẫn sử dụng), <code>docs/diagrams/</code> (12 sơ đồ), <code>README.md</code> (mục "AI assistant", "Free hosting" và "Model library").</p>
 </section>
 
 </body>
