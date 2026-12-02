@@ -1022,8 +1022,12 @@ runner behind `npm run eval:assistant` and its Vitest unit test (EVAL-01).
   and preload the network guard that blocks the npm registry (AGENTS.md rule 8, CMP-11); the raw Next.js CLI
   is never invoked. Environment: `NEXT_DIST_DIR=.next-e2e`, `PGLITE_DATA_DIR=.data/pglite-e2e`,
   `BETTER_AUTH_URL`, `NEXT_PUBLIC_E2E=1`, `NEXT_TELEMETRY_DISABLED=1`, `MODEL_STORAGE=local` (the model
-  library's local adapter, files under `.data/model-blobs`, ADR-073); readiness URL `/api/auth/ok`;
-  `reuseExistingServer` outside CI.
+  library's local adapter, files under `.data/model-blobs`, ADR-073), and the library's site caps at the schema's
+  maximum — `MODEL_CLOUD_SITE_STORAGE_MB=100000000`, `MODEL_CLOUD_SITE_MONTHLY_UPLOAD_LIMIT=1000000`,
+  `MODEL_CLOUD_SITE_MONTHLY_DOWNLOAD_MB=100000000`: `.data/pglite-e2e` persists between runs and every reservation
+  counts against the site's monthly uploads (200 by default), so after a few full runs the editor specs got
+  `429` (scope site); the site-cap cases still set `0` through the override header (MCL-07, MCL-24); readiness URL
+  `/api/auth/ok`; `reuseExistingServer` outside CI.
 - **`NEXT_PUBLIC_E2E=1` at build time**: `next.config.ts` inlines the flag into the bundles (SEC-04), so only a build
   made with it has `window.__artikin`. The web server environment also applies to `npm run build`; with
   `E2E_SKIP_BUILD=1` or a reused server on :3100, that build must have been made with the flag as well, otherwise
@@ -1368,3 +1372,4 @@ Each gate also requires `npm run verify` green and the owner's own U/C/I cases f
 | 2026-12-02 | S6 | Model cloud library QA and security pass (supervisor; ADR-073, QA_REPORT §11): new MCL-16…20, MCL-28 (known issue MC-1, `test.fail` until S3's fix) and MCL-29 in `tests/e2e/api/model-cloud-security.spec.ts`, MCL-27 (an import from before the account copy: uploaded only on Keep, then rendered on another device) in `tests/e2e/editor/model-cloud-devices.spec.ts`; new COST-07 (editor-open requests: one `GET /api/models`, only for a scene that shows an imported model) and COST-06 (b) counts the model library (2 queries); SAVE-08 waits for "Reload latest" to finish (an in-place re-read, so `waitForReady()` returned at once under load); §5.2 database warm-up (`globalSetup`) after four sign-ups of a fresh checkout passed their 15 s timeout; §5.1 layout |
 | 2026-12-02 | S3 | Fixes of S6's model-library findings (supervisor; ADR-073, QA_REPORT §11): MCL-28 runs for real (`test.fail` removed; it also runs against an external server given its `MODEL_STORAGE_DIR`; the 1-byte re-reservation now expects `409 MODEL_SIZE_CONFLICT`); MCL-02, MCL-05 (small sizes with a 3 MB account), MCL-09 (a `422` keeps the reservation), MCL-10 (the ticket lifetime has its own override), MCL-13 and MCL-14 updated; new MCL-30 (deleted models keep counting while their upload link works; another size → 409), MCL-31 (10 completes per reservation, then 429) and MCL-32 (parallel uploads: one 200, the others 409) |
 | 2026-12-02 | S8 | Static models (owner decision 2026-12-02, ADR-074): new §4.28 STM-01…04 (E2E, `tests/e2e/editor/static-models.spec.ts`, flag `staticModels` — not registered yet, so the cases run only with `E2E_FEATURES=staticModels` until S6 adds it) and STM-05…09 (unit: scene v2, the older-version guards, store, loading and size, UI); §2 row "Owner: static models"; §5.1 layout; §6.1 hook `staticStatus` / `staticAsset`; §6.2 test ids; §7 G6 |
+| 2026-12-02 | S6 | §5.2: the web server lifts the model library's site caps to the schema's maximum (`MODEL_CLOUD_SITE_STORAGE_MB`, `MODEL_CLOUD_SITE_MONTHLY_UPLOAD_LIMIT`, `MODEL_CLOUD_SITE_MONTHLY_DOWNLOAD_MB`; S3's finding via the supervisor): the persistent `.data/pglite-e2e` had used up the site's 200 monthly uploads after a few full runs, and the editor specs got `429` (scope site); MCL-07 and MCL-24 still reach the caps with `0` overrides |

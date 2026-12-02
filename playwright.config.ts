@@ -81,6 +81,12 @@ export const WEB_SERVER = {
     NEXT_TELEMETRY_DISABLED: "1",
     // Model cloud library on the local adapter (ADR-073): files under .data/model-blobs.
     MODEL_STORAGE: "local",
+    // .data/pglite-e2e persists between runs, and every reservation counts against the site's
+    // monthly uploads (200 by default), so the site caps are lifted to the schema's maximum; the
+    // site-cap cases set `0` through the E2E override header (MCL-07, MCL-24).
+    MODEL_CLOUD_SITE_STORAGE_MB: "100000000",
+    MODEL_CLOUD_SITE_MONTHLY_UPLOAD_LIMIT: "1000000",
+    MODEL_CLOUD_SITE_MONTHLY_DOWNLOAD_MB: "100000000",
     // `.env.local` holds the owner's real AI key (AGENTS.md rule 2, CMP-13). A space overrides it,
     // for `npm run build` and `npm run start` alike, and the assistant reads it as no key. The
     // assistant specs only ever talk to the local mock provider (TEST_PLAN §4.24).
