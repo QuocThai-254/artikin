@@ -641,6 +641,8 @@ needed (§8 Q14)**:
 S8 authors these cases in `tests/e2e/editor/model-import.spec.ts` (S6 reviews; gated by the `modelImport` flag). Only
 humanoid files generated in code (`src/lib/model-import/testing/humanoid-fixture.ts`, original geometry) are used —
 no third-party model enters the repository or the browser — and every case checks that no request carries model bytes.
+When the account library is on (§4.27), the import helper unticks "Keep a private copy in my account", so these cases
+still prove that nothing is uploaded; MCL covers the copy.
 
 | ID | Source | Lvl | Pri | Preconditions | Steps | Expected | Owner / hooks |
 |---|---|---|---|---|---|---|---|
@@ -866,6 +868,39 @@ case is refused, and both reports are written.
 
 ---
 
+### 4.27 Model cloud library — ADR-073 (MCL)
+
+Private model copies in the account (owner request 2026-12-02: a model imported on one device must
+show on every device). S3 authors the API cases; S8 authors the editor cases below in
+`tests/e2e/editor/model-cloud.spec.ts` (gated by the `modelCloud` flag). They run against the
+server's local storage adapter (`MODEL_STORAGE=local`), so every request stays on localhost, and use
+only the humanoid generated in code; a second device is a new browser context signed in as the same
+fake `@example.com` account.
+
+| ID | Source | Lvl | Pri | Preconditions | Steps | Expected | Owner / hooks |
+|---|---|---|---|---|---|---|---|
+| MCL-01 | ADR-073, ARCH §12 | A | P0 | Signed out | Every method of `/api/models`, `/:id`, `/:id/complete`, `/:id/download`, `/:id/content` | `401 UNAUTHORIZED` on each | S3 · `tests/e2e/api/model-cloud-api.spec.ts` (flag `modelCloudApi`) |
+| MCL-02 | ADR-073 | A | P0 | Signed in | Reserve → reserve again (renewal) → `PUT` the instruction → `PUT` again → complete → reserve again → list → download → `GET url` → `GET fallbackUrl` twice → `DELETE` twice | `201` upload (`/api/model-storage` link, `content-type` header); the renewal doesn't count; the second `PUT` `409` (no overwrite); complete `200` (name trimmed); then `200 ready`; usage counts 1 upload, then the downloaded bytes; both GETs return the exact bytes, the second fallback `404`; `DELETE` `204` twice, the link then `404`; `Cache-Control: private, no-store` | S3 |
+| MCL-03 | ARCH §12, §13 | A | P0 | Signed in | `POST` as `text/plain`; a 5 KB body; bad id, empty or multi-line name, unknown format, size 0 or 1.5; size 200 MB + 1; complete with a malformed id | `400` (JSON only), `413` `field: "body"`, `400 VALIDATION_ERROR` each, `413` `field: "size"` with `maxBytes` = 200 MB, `404` | S3 |
+| MCL-04 | ARCH §13 (ISO) | A | P0 | A's stored model; B signed in | B: list, download and complete A's id, download a random id, `DELETE` A's id | B lists nothing; three identical `404` bodies; B's `DELETE` `204` but A still lists the model | S3 |
+| MCL-05 | ADR-073 limits | A | P0 | Two fresh accounts | A reserves 5 × 1 MB then a 6th; B reserves 200 MB twice then 1 MB | `409 MODEL_LIMIT_REACHED` `{ kind: "count", limit: 5, count: 5 }` (message points to Saved models); `{ kind: "bytes", limit: 400 MB, used: 400 MB, size: 1 MB }` (message in MB); reservations removed afterwards | S3 |
+| MCL-06 | ADR-073 limits | A | P1 | Override `userUploadsPerMonth: 2`, then `userDownloadBytesPerMonth` = the file size | A third reservation; a second download | `429 MODEL_UPLOAD_QUOTA_REACHED` `{ scope: "user", limit: 2, resetsAt: <1st of next month, UTC> }`; `429 MODEL_DOWNLOAD_QUOTA_REACHED` whose message says the file can still be imported on this device | S3 |
+| MCL-07 | ADR-073 site caps | A | P1 | A stored model; overrides set one site cap to `0` at a time | Reserve with `siteBytes: 0`; reserve with `siteUploadsPerMonth: 0`; download with `siteDownloadBytesPerMonth: 0` | `409 MODEL_STORAGE_FULL`; `429` `scope: "site"` twice; the account's usage is unchanged (refusals count nothing) | S3 |
+| MCL-08 | ADR-073 allowlist, not configured | A | P0 | Overrides `allowedEmails` and `storage: "off"` | List and reserve outside the allowlist; list with the account's email in upper case; with storage off: list, reserve, complete, download, `DELETE` | `{ enabled: false }` and `403 MODEL_CLOUD_NOT_ALLOWED`; enabled (case-insensitive); `{ enabled: false }` then `503 MODEL_STORAGE_NOT_CONFIGURED` four times | S3 |
+| MCL-09 | ADR-073 integrity | A | P0 | A reservation of 8 bytes | Complete before uploading; `PUT` 5 bytes, complete, complete again; reserve again, `PUT` 9 bytes, then 8 bytes, complete | `409 MODEL_UPLOAD_INCOMPLETE`; `422 MODEL_SIZE_MISMATCH` `{ expected: 8, actual: 5 }` and the row is gone (`404`); the bytes are gone too (the new `PUT` works), 9 bytes → `413`; `200` | S3 |
+| MCL-10 | ARCH §13 (signed links) | A | P0 | A reservation; overrides with 1 s lifetimes | Tamper with `max`, `sig`, the account folder, `op`; let a 1 s upload link and a 1 s download link expire | `403 FORBIDDEN` for every tampered or expired link; the expired download's fallback ticket `404` | S3 |
+| MCL-11 | ARCH §13 (CSRF) | A | P1 | A stored model | Download with `Sec-Fetch-Site: cross-site`, then `same-origin` | `403 FORBIDDEN`, then `200` | S3 |
+| MCL-12 | ADR-073 lazy cleanup | A | P1 | Overrides: 1 s uploads, no grace | Reserve 5, a 6th; wait 1.5 s; list; reserve | The 6th `409`; after expiry usage `{ models: 0, bytes: 0 }`, a new reservation works; 6 uploads counted this month | S3 |
+| MCL-13 | ADR-073 | U | P0 | `src/server/model-cloud/service.test.ts` (in-memory PGlite, fake storage) | Off and allowlist; reserve, complete, idempotency, renewal; validation and the 80-character name; count and bytes; the site cap across accounts; monthly uploads per account and site with the reset; lazy cleanup across accounts; complete's 409/422/expired; download budgets and single-use tickets; isolation; delete (a storage failure keeps the row); concurrent reservations at 4 of 5 | Exact UI messages (sizes in MB, the reset date); a limit is never passed; refusals count nothing | S3 |
+| MCL-14 | ADR-073, supervisor rule | U | P0 | `config.test.ts`, `local-storage.test.ts`, `src/app/api/models/models-api.test.ts` (`@vercel/blob` mocked to throw) | Storage choice for `auto`/`local`/`off` (a laptop with a pulled Vercel environment, store variables without Vercel); invalid variables; the E2E override header; signed links (tampered, expired, op swap, path traversal); size cap declared and streamed; no overwrite; the routes end to end on the local adapter | Blob only in a production build on Vercel; no test path loads the SDK; `403`/`413`/`409` as in MCL-09/10 | S3 |
+| MCL-15 | ADR-073 (owner's PUT is the live check) | U | P0 | `blob-storage.test.ts` (fake SDK) | Mint an upload and a download; reuse and renewal of delegations; `head`/`del`/`get` errors; compare the headers with the installed SDK's source (read, not run) | Private, size-capped, no-overwrite, `model/gltf-binary` URLs; exactly the SDK browser upload's headers (`x-api-version: 13` …), no `authorization`; provider errors `503`, logged as class names | S3 |
+| MCL-21 | Owner request 2026-12-02, ADR-073, ARCH §9.11 | E | P0 | Signed in, a cloud workspace | Device A imports a generated humanoid with "Keep a private copy in my account" ticked (the default); device B (empty browser, same account) opens the workspace | A: the copy uploads (`figure-model-in-account`), only the `PUT` to the model storage carries the file, no thumbnail `PATCH`; B: the model downloads by itself (`window.__artikinModelImport.status` → `ready`), the figure shows it, it is kept in B's IndexedDB, B uploads nothing | S8 |
+| MCL-22 | ADR-073 | E | P0 | MCL-21 done | A: **Saved models** → `local-model-delete-account` → confirm; a fresh device C opens the workspace | A keeps its own copy (`data-on-device="true"`, `data-in-account="false"`); C shows the mannequin, its toast and `figure-model-missing` say "isn't on this device or in your account", the reference is kept | S8 |
+| MCL-23 | ADR-073 | E | P1 | Signed in; through the API the account keeps other bytes of the same size under a model's id | Open a workspace that shows that model | `figure-model-error` says the file "doesn't match this model", `figure-model-download-retry` is offered, nothing is stored in IndexedDB | S8 |
+| MCL-24 | ADR-073 | E | P1 | Signed in; the E2E override header (`x-artikin-test-model-cloud`) sets the site's monthly uploads to 0 | Import with the copy ticked | `figure-model-upload-failed` shows the API's `MODEL_UPLOAD_QUOTA_REACHED` message with `figure-model-upload-retry`; the model stays ready and stored on this device | S8 |
+| MCL-25 | ADR-073 (no silent uploads) | E | P1 | Signed in | Import with the copy unticked; reopen the dialog; `figure-model-keep`; **Saved models** | No request carries the file; the unticked choice is remembered on this device; one tap keeps it (`figure-model-in-account`, `GET /api/models` lists it); `local-models-usage` "1 of 5 models"; axe: no violations in either dialog | S8 |
+| MCL-26 | ADR-073 | U | P1 | `cloud/cloud-library.test.ts` (node: the real client against `cloud/testing.ts`, a contract-shaped fake of `fetch` and `XMLHttpRequest`), `model-import-ui.test.tsx` (jsdom) | Keep: reserve → `PUT` → complete; already kept; complete after a failed `PUT`, retry while incomplete, give up after 3; a quota refusal. Download: progress, the fallback, a damaged copy, Cancel, not kept, signed out, cloud off. UI: the dialog's opt-in, Retry upload, the Saved models list, guests | Exact request sequences; the file Blob itself with only the instruction's headers; statuses `loading → downloading → loading → ready`; a damaged copy discarded with its message; guests and cloud-off pages send no account request | S8 |
+
 ## 5. E2E harness design
 
 ### 5.1 Layout (S6 owns `tests/e2e/**`)
@@ -929,7 +964,8 @@ runner behind `npm run eval:assistant` and its Vitest unit test (EVAL-01).
   default) or `npm run dev -- -p 3100` (`E2E_SERVER=dev`). The scripts bind `-H localhost`, disable telemetry
   and preload the network guard that blocks the npm registry (AGENTS.md rule 8, CMP-11); the raw Next.js CLI
   is never invoked. Environment: `NEXT_DIST_DIR=.next-e2e`, `PGLITE_DATA_DIR=.data/pglite-e2e`,
-  `BETTER_AUTH_URL`, `NEXT_PUBLIC_E2E=1`, `NEXT_TELEMETRY_DISABLED=1`; readiness URL `/api/auth/ok`;
+  `BETTER_AUTH_URL`, `NEXT_PUBLIC_E2E=1`, `NEXT_TELEMETRY_DISABLED=1`, `MODEL_STORAGE=local` (the model
+  library's local adapter, files under `.data/model-blobs`, ADR-073); readiness URL `/api/auth/ok`;
   `reuseExistingServer` outside CI.
 - **`NEXT_PUBLIC_E2E=1` at build time**: `next.config.ts` inlines the flag into the bundles (SEC-04), so only a build
   made with it has `window.__artikin`. The web server environment also applies to `npm run build`; with
@@ -1175,6 +1211,7 @@ accessible names; these ids are for canvas-adjacent, repeated or ambiguous eleme
 | ENV-8 | `NEXT_TELEMETRY_DISABLED=1` in the process environment of every Next CLI run | S1 | ✅ `cross-env` in the scripts + `next.config.ts` fallback (CMP-05) |
 | ENV-9 | `experimental.agentUpgrade: false` — Next.js 16.4 defaults to `'security'`, which queries the npm advisories endpoint at every dev start and every agent-run build | S1 | ✅ ADR-028 (CMP-11) |
 | ENV-10 | `scripts/dev-network-guard.cjs` preloaded by `npm run dev`, `build` and `start` (blocks registry.npmjs.org in-process) | S1 | ✅ all three (F-13), keeping the caller's `NODE_OPTIONS` (CMP-11) |
+| ENV-11 | The model library runs on localhost only in tests: `MODEL_STORAGE=local` for the E2E server; `auto` never selects Vercel Blob off Vercel or outside a production build, so no test loads `@vercel/blob`; E2E builds honour the `x-artikin-test-model-cloud` header (`src/lib/model-cloud/testing.ts`: storage off, allowlist, limits incl. `0` for a site cap, short lifetimes) per request, other builds ignore it | S3 | ✅ ADR-073 (MCL-08, MCL-10, MCL-14) |
 
 ---
 
@@ -1255,4 +1292,5 @@ Each gate also requires `npm run verify` green and the owner's own U/C/I cases f
 | 2026-11-30 | S6 | EVAL with S5's guardrail (e70c25c): EVAL-01 now runs `screenRequest` on the corpus (no legit case blocked, all 25 marked cases blocked — 5 more marked after S5's report; only the 2 forged-history cases are left to the model); the runner checks the exact `ASSISTANT_REPLIES.unsupported` copy, S5's canary and prompt markers (`leaksPrompt`), and counts pre-filtered cases as free (worst case 98 model requests); EVAL-03 re-run through the API with the mock: 27/27 attack cases refused with the fixed copy, 0 false refusals; mock check blanks the provider keys too |
 | 2026-11-30 | S8 | Model files up to 200 MB (owner request; ARCH §9.11 "Memory and large files", ADR-054 note): §4.21 MOD-08 (E2E: a generated VRM just over 50 MB imports with the large-file note and is stored whole) and MOD-09 (unit, sizes stubbed: limit edges, storage estimate, `persist()`, out of memory, the dialog's note and limit error); §6.2 `model-import-large-note`; G6 lists MOD-01…MOD-09. Production build on localhost:3008: MOD-01…MOD-08 7/7 green |
 | 2026-11-30 | S6 | New §4.20 CMP-12 (supervisor-approved extension of CMP-02 to committed PDFs, after the first print of the architecture explainer embedded proprietary system fonts): the dependency-free reader `tests/e2e/helpers/pdf.ts`, the OFL font allowlist, CMP-02's workplace and local-path rules over page text, object strings, XMP and font name records; anything unread fails; positive control with a synthetic PDF. CMP-02's rule sets moved into shared builders (checks unchanged); §2 C1/C5 rows; §5.1 layout |
+| 2026-12-02 | S8 | Model cloud library, editor client (owner request; ADR-073, ARCH §9.11). New §4.27: MCL-21…25 (E2E, `tests/e2e/editor/model-cloud.spec.ts`: two devices on one account, deleting the account copy, a damaged copy, a refused upload, no silent uploads) and MCL-26 (unit tests against a contract-shaped fake server). §4.21 note: the MOD import helper unticks the copy. Committed with them, authored by S3: the API cases MCL-01…15, the §5.2 `MODEL_STORAGE=local` line and ENV-11 |
 | 2026-12-02 | S5 | E2E builds never reach a real AI provider (supervisor, after an `api` run against an E2E server that had loaded the owner's real key from `.env.local`): §4.24 note and new AST-25 (unit: `config.test.ts` for both build kinds, `own-key.test.ts`, `assistant-api.test.ts` with the routes imported as an E2E build); AST-25 added to the §2 row AGENTS C2. The specs are unchanged: on such a server they now skip (not configured). No real provider was called |

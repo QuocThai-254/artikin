@@ -69,7 +69,8 @@ flowchart TB
   range-of-motion clamp.
 - The **editor** is a client-only island (three.js never runs on the server). Guests keep their
   scene in `localStorage`; signed-in users autosave to the API (§11). Imported models stay in
-  IndexedDB and are never uploaded (§9.11).
+  IndexedDB; signed-in users may keep an opt-in private copy of the file in their account (§9.11,
+  ADR-073).
 - Authentication, sessions and optional OAuth are handled by **Better Auth**, backed by the same
   database (§7).
 - The optional **AI assistant** (PROJECT F16, §9.13) is the only part that calls an outside service:
@@ -1391,8 +1392,11 @@ interface FigurePresetData {
 ### 9.11 Imported models (VRM / GLB) — `src/lib/model-import/`, `src/features/editor/model-import/` *(S8, M5 — v1.1)*
 
 Users can show **their own** humanoid model instead of the procedural mannequin. Files are read,
-analysed and stored **only in the browser** (IndexedDB) and never uploaded; scenes keep only the
-reference (§8). **Nothing derived from an imported model reaches the servers either** (supervisor
+analysed and stored **in the browser** (IndexedDB); scenes keep only the reference (§8). Signed-in
+users may also keep an **opt-in private copy of the file in their account** (owner request
+2026-12-02, ADR-073: S3's server half — `/api/models`, storage, quotas — and this client half), so
+the model opens on their other devices; the file is uploaded only on that choice and only to that
+account. **Nothing derived from an imported model reaches the servers** (supervisor
 decision, privacy + IP): while any figure of the scene has `model` set, the cloud editor uploads no
 new workspace thumbnail (the last mannequin-only thumbnail stays, otherwise the dashboard
 placeholder; S4's persistence implements the skip). A user-initiated PNG export is a local download
@@ -1407,16 +1411,20 @@ flowchart TB
   load["3 · Load on demand<br/>GLTFLoader + three-vrm"]
   map["4 · Map humanoid bones<br/>VRM extension or bone names"]
   analyse["5 · Analyse<br/>rest deltas · skeleton layout<br/>grounding samples · colliders"]
-  idb[("IndexedDB artikin-models<br/>this browser only")]
+  idb[("IndexedDB artikin-models<br/>this browser")]
   rig["Imported rig<br/>driven by Artikin's semantic pose"]
   ref["Scene keeps a reference only<br/>source, id, name, format"]
-  server["Server<br/>never receives the file or a thumbnail of it"]
+  server["Server<br/>never receives a thumbnail or picture of it"]
+  copy[("Private copy in the account<br/>opt-in, signed in · the file only")]
+  other["Another device, same account<br/>download → SHA-256 = id check<br/>→ IndexedDB → load"]
 
   file --> check --> hash --> load --> map --> analyse
   analyse --> idb
   analyse --> rig
   rig --> ref
   ref -.->|"cloud save"| server
+  idb -.->|"opt-in upload<br/>browser → storage"| copy
+  copy -.->|"file missing on a device"| other
 ```
 
 | Step | Module | Behaviour |
@@ -1427,6 +1435,8 @@ flowchart TB
 | Map | VRM humanoid extension (`getRawBoneNode`, 51 bones + `upperChest`) or, for plain GLB files, the glTF node names (`lib/model-import/name-map.ts` + `name-conventions.ts`, ADR-072, see "Bone names" below) | Required: the VRM 1.0 required set (hips, spine, head, upper/lower arms, hands, upper/lower legs, feet), checked before the analysis. Otherwise `NO_SKELETON` when the file has no skin joints ("no skeleton, so it can't be posed": rig it or import a VRM) or `UNSUPPORTED_RIG` (`lib/model-import/rig-messages.ts`): the skeleton's bone count, up to 8 of its bone names and the missing bones (or "none … is named like the hips, spine, head, arms, hands, legs or feet"), then the fix — rename the bones to common humanoid names or export a VRM with a humanoid mapping; an incomplete VRM mapping names its missing bones. Neutral copy: bone names and formats only |
 | Analyse | `lib/model-import/analysis.ts` `analyzeRig(RigSource)` (pure; the rig source comes from `extract-rig-source.ts`) | See below |
 | Store | IndexedDB `artikin-models` (`meta` + `files` stores, Blob; record format unchanged since v1.1) | Only after a successful analysis. Before the load, `navigator.storage.estimate()` must leave room for the file (else `QUOTA_EXCEEDED` naming both sizes and pointing to Saved models); the picked file is stored as `file.slice()` (the browser copies it from disk, not from memory); afterwards `navigator.storage.persist()` is requested (best effort, so stored models aren't evicted). `QUOTA_EXCEEDED` / `STORAGE_UNAVAILABLE` errors |
+| Account copy (opt-in, ADR-073) | `features/editor/model-import/cloud-state.ts` (state and entry points, in the editor bundle; types only from the contract) + `cloud/cloud-library.ts`, `cloud/api.ts`, `cloud/transfer.ts` (loaded on first use; responses validated with `lib/model-cloud/contract.ts`; `@vercel/blob` never in the client) | Offered only when the auth hint cookie says signed in (guests cause no request) and `GET /api/models` says `enabled`: "Keep a private copy in my account" in the import dialog, ticked by default and remembered per device (localStorage `artikin:model-copy:v1`), with the upload size and a pre-check of the account's limits (models, bytes, file size, monthly uploads; `0` = off). After the local import: reserve (`POST /api/models` → `ready`, instant when the account has that hash, or a `PUT` instruction) → XHR `PUT` of the file Blob itself (upload progress; no copy in memory; exactly the instruction's headers) → complete. After a failed `PUT`, complete anyway: `200` = it arrived; `MODEL_UPLOAD_INCOMPLETE` → retry the `PUT` until `expiresAt`, then reserve again; `MODEL_SIZE_MISMATCH` → reserve again; at most 3 `PUT`s. A failed upload never undoes the local import (Body model: "Retry upload"); server messages are shown as written. Models imported before this feature are uploaded only on an explicit "Keep in my account" |
+| Resolve (`ensureModelLoaded`) | `features/editor/model-import/pipeline.ts` | This device (IndexedDB) → the account copy (signed in, cloud on, listed): `GET /api/models/:id/download`, then the file streamed from `url` into one buffer of its size (status `downloading` with progress, Cancel → `missing` + "Download"); a network or CORS failure retries once through the single-use same-origin `fallbackUrl` (HTTP errors are not retried); the SHA-256 must equal the id, else the bytes are discarded (`error`, "Try again"); then stored in IndexedDB (no room: shown this visit only) and loaded → otherwise `missing`, worded "isn't on this device or in your account" when the account was asked |
 
 **Memory and large files** (limit 200 MB since 2026-11-30). The file is read once: the format check and
 the SHA-256 use those bytes, then they are handed to the loader (`LoadModelInput.data`, cleared on
@@ -1509,8 +1519,10 @@ inference: what names can't tell is left to a later manual-mapping step.
 **Runtime (client):** `assets.ts` (one asset per file, shared by figures; registers its `FigureModel`
 for `resolveFigureModel(m)` in `lib/model-import/figure-model.ts` — the pure resolver the store, IK,
 engine bridge, camera and move gizmo use instead of `getFigureModel`), `model-status.ts` (`loading`,
-`ready`, `missing`, `error`), `pipeline.ts` (`importModelFile`, `ensureModelLoaded`,
-`removeModelFromDevice`), `apply-model.ts` (assign/clear through the store action
+`downloading` (with `progress`), `ready`, `missing` (`inAccount`: offer "Download"), `error` (`retry`)),
+`library.ts` (the device library), `pipeline.ts` (`importModelFile`, `ensureModelLoaded`,
+`cancelModelDownload`, `removeModelFromDevice`), `cloud-state.ts` (account availability, kept models,
+usage and limits, uploads; `keepModelInAccount`, `deleteModelFromAccount`), `apply-model.ts` (assign/clear through the store action
 `setMannequinModel`, with the lock notice). `imported-rig.ts` `createImportedRig(asset, mannequinId)`
 implements `MannequinRig`: invisible proxy bones in Artikin conventions (gizmos, IK, `applyPoseToRig`
 unchanged), an invisible rigid-skinned capsule **pick proxy** (`skinIndex` = `BONE_INDEX`, S2's
@@ -1546,18 +1558,32 @@ bubbles, so per-element handlers are not enough. The dialogs return focus to the
 (`useReturnFocus`).
 
 **UI:** import dialog (drop zone + file picker, rights confirmation "I own this model or have
-permission to use it. It stays on this device and is never uploaded.", staged progress, errors),
-saved-models dialog (use for a figure or a new figure, remove from this device), figure "Body model"
-section (Replace…, Use mannequin, missing-file notice + Re-import), Add-figure entry. Missing files
-also raise one toast per model. Test ids: `model-import-dialog`, `model-import-dropzone`,
-`model-import-file-input`, `model-import-rights`, `model-import-submit`, `model-import-progress`
-(`data-stage`), `model-import-error` (`data-code`), `add-figure-import-model`, `add-figure-local-models`,
+permission to use it." — plus "It stays on this device and is never uploaded." when no account copy
+is offered —, the opt-in "Keep a private copy in my account — it opens on your other devices; only
+you can access it." with the upload size or the reason it can't be kept, staged progress, errors),
+saved-models dialog (one list of the models on this device and in the account, badges "This device"
+/ "My account", the account's usage "2 of 5 models · 120 MB of 400 MB"; Use — downloading first when
+needed —, Download to this device, Keep in my account, Remove from this device, Delete from my account
+with a confirmation), figure "Body model" section (Replace…, Use mannequin; download progress +
+Cancel, "Download", "Try again"; upload progress, "Retry upload", "Keep in my account", "A private
+copy is in your account"; missing-file notice + Re-import), Add-figure entry. Missing files also raise
+one toast per model (not after a cancelled download). Test ids: `model-import-dialog`,
+`model-import-dropzone`, `model-import-file-input`, `model-import-rights`, `model-import-cloud-copy`,
+`model-import-cloud-room`, `model-import-submit`, `model-import-progress` (`data-stage`),
+`model-import-error` (`data-code`), `add-figure-import-model`, `add-figure-local-models`,
 `figure-model-section`, `figure-model-name`, `figure-model-import`, `figure-model-replace`,
-`figure-model-use-mannequin`, `figure-model-missing`, `figure-model-reimport`, `local-models-open`,
-`local-models-dialog`, `local-model-item` (`data-model-id`), `local-model-use`, `local-model-remove`,
-`local-model-remove-confirm`. E2E/dev hook (same gating as `window.__artikin`):
-`window.__artikinModelImport.status(id)` / `.asset(id)`. Development-only harness:
-`/dev/model-import` (`notFound()` in production builds).
+`figure-model-use-mannequin`, `figure-model-missing` (`data-in-account`), `figure-model-reimport`,
+`figure-model-downloading`, `figure-model-download-progress`, `figure-model-download-cancel`,
+`figure-model-download`, `figure-model-download-retry`, `figure-model-error`, `figure-model-uploading`,
+`figure-model-upload-progress`, `figure-model-upload-failed`, `figure-model-upload-retry`,
+`figure-model-keep`, `figure-model-in-account`, `local-models-open`, `local-models-dialog`,
+`local-models-usage`, `local-model-item` (`data-model-id`, `data-on-device`, `data-in-account`),
+`local-model-badge-device`, `local-model-badge-account`, `local-model-status`, `local-model-use`,
+`local-model-download`, `local-model-keep`, `local-model-remove`, `local-model-remove-confirm`,
+`local-model-delete-account`, `local-model-delete-account-confirm`, `local-model-confirm-cancel`.
+E2E/dev hook (same gating as `window.__artikin`): `window.__artikinModelImport.status(id)` /
+`.asset(id)` / `.cloud()`. Development-only harness: `/dev/model-import` (`notFound()` in production
+builds).
 
 #### Account copy — server half (ADR-073) — `src/server/model-cloud/`, `src/app/api/models/**` *(implemented — S3)*
 
@@ -2690,7 +2716,7 @@ flowchart TB
 | 049 | **HSTS in production builds:** `Strict-Transport-Security: max-age=63072000; includeSubDomains` on every response when `next.config.ts` is evaluated with `NODE_ENV=production` (`next build` / `next start`); `next dev` does not send it; no `preload` | S6 final QA. Two years is the usual recommendation; `preload` would be a hard-to-undo commitment for a domain the owner has not chosen yet. Browsers ignore HSTS on plain-HTTP responses, so local `npm run start` and E2E on `http://localhost` are unaffected | Accepted (Supervisor, S1) |
 | 050 | **PGlite only without `DATABASE_URL`:** all PGlite imports live in `src/lib/db/pglite.ts`, which `client.ts` loads through a conditional top-level `await import("./pglite")` (no `DATABASE_URL`, no `VERCEL=1`); with `VERCEL=1`, `next.config.ts` adds `outputFileTracingExcludes` for `node_modules/@electric-sql/pglite/**` and Turbopack's `<distDir>/node_modules/@electric-sql/pglite-*` link | Turbopack traced the whole package (187 files, incl. WASM and extension archives) into all 8 database functions although production never uses it (S6 Q-06). Static imports would crash at module load once the files are excluded (`drizzle-orm/pglite` imports the package at its top level), hence the dynamic import; the exclusion is Vercel-only because a local `npm run start` without `DATABASE_URL` runs on PGlite. Turbopack applies the option natively (Next's JS trace step is skipped for Turbopack). Verified: Vercel-mode build → 2.6–3.3 MB traced per database function instead of 22.0–22.6 MB, 0 package files; a module-resolution probe saw no `@electric-sql` module in a production server with `VERCEL=1` + `DATABASE_URL`, and saw PGlite load without them | Accepted (Supervisor, S1) |
 | 051 | Dark theme **`--destructive: oklch(0.835 0.09 22)`** (#feb2af), one pale red for destructive text and tints (`text-destructive` on `bg-destructive/10…/30`); the light-theme token is unchanged (the app forces dark) | WCAG AA 4.5:1 for destructive text on every surface: the former `oklch(0.704 0.191 22.216)` (#ff6467) gave 4.24:1 on a resting dialog-footer button (S6 a11y) and ≈ 3.5:1 hovered. Measured in Chromium on the production build: hovered alert-dialog button 4.72:1 (worst case), resting 6.07:1, destructive menu item 10.42:1 / highlighted 6.66:1, auth error box 8.58:1, field error 10.42:1. Changing the shared token keeps shadcn's generated components untouched; toasts use popover colours (no `richColors`) | Accepted (Supervisor, S1) |
-| 052 | **Imported models stay on the device** (PROJECT §18, v1.1): the scene stores only `model { source: "local", id: SHA-256, name, format }`; the file lives in the browser's IndexedDB (`artikin-models`), is never uploaded, and `parseScene` strips any other key inside `model`. Nothing rendered from it is uploaded either: no workspace thumbnail is sent while any figure has `model` set (local PNG export stays allowed). A device without the file shows the procedural mannequin (pose kept, missing-file notice, re-import); the model's measured proportions are merged into the figure at assignment so that fallback has roughly the model's size | Owner's compliance rule (no third-party content on servers, no uploads) and the copyright policy (PROJECT §15: users import only models they have rights to, privately); the content hash makes the same file resolve on every device without any server; cloud workspaces and guest drafts need no schema bump (additive field) | Accepted (Supervisor, S8) |
+| 052 | **Imported models stay on the device** (PROJECT §18, v1.1): the scene stores only `model { source: "local", id: SHA-256, name, format }`; the file lives in the browser's IndexedDB (`artikin-models`), is never uploaded, and `parseScene` strips any other key inside `model`. Nothing rendered from it is uploaded either: no workspace thumbnail is sent while any figure has `model` set (local PNG export stays allowed). A device without the file shows the procedural mannequin (pose kept, missing-file notice, re-import); the model's measured proportions are merged into the figure at assignment so that fallback has roughly the model's size. **Note 2026-12-02 (owner request, ADR-073):** signed-in users may keep an opt-in private copy of the file in their account, so a device without it downloads that copy (verified against the SHA-256 id) instead of showing the mannequin; the file is the only thing uploaded, only on that choice (models imported before are uploaded only on "Keep in my account"); the scene still keeps only the reference and the no-thumbnail rule stays | Owner's compliance rule (no third-party content on servers, no uploads) and the copyright policy (PROJECT §15: users import only models they have rights to, privately); the content hash makes the same file resolve on every device without any server; cloud workspaces and guest drafts need no schema bump (additive field) | Accepted (Supervisor, S8) |
 | 053 | **Retargeting with world-space rest deltas onto the model's raw bones** (`lib/model-import/analysis.ts`, `retarget.ts`) — not three-vrm's normalized rig: per mapped bone a rest delta N (model rest pose → Artikin's neutral pose; arms down with palms to the thighs, straight fingers, thumb rest direction, feet forward; torso/head keep the model's posture), an exact Artikin `SkeletonLayout` measured on the model, and node rotation = (A·A0⁻¹)·N·R0. Missing optional bones get zero-length (neck, shoulder), folded (chest → spine node) or synthesised (fingers, toes) joints | One code path for VRM 1.0, VRM 0.x and Mixamo-style GLB (any rest pose, unit, facing or bone-frame convention); the semantic pose, ROM limits, presets, mirror and undo stay the only source of truth; FK/IK/grounding/picking use the model's real joints, so handles sit on the visible model (verified: joints equal Artikin FK within 1e-6 m) | Accepted (S8) |
 | 054 | **Model files are parsed from memory only and can never trigger a download**: external `uri`s refused before parsing, a loading manager that allows only `blob:`/`data:` URLs, Draco and KTX2 refused (their decoders would be fetched), meshopt supported with three's bundled decoder; three-vrm and the glTF loader load on demand (dynamic import). **Note 2026-11-30 (owner request):** files up to 200 MB (50 MB before); one read of the file handed to the loader, stored as a slice of the picked file, storage estimate before loading, `persist()` after storing, a large-file note above 50 MB and an `OUT_OF_MEMORY` error (§9.11 "Memory and large files") | Owner's rule (no network use beyond npm/fonts; nothing may leave or enter the machine for a model) and the free-tier/performance budget (the editor's initial bundle does not grow); files from any tool export embedded resources as GLB/VRM. The limit only guards the user's own device (files never reach the servers), so it follows what browsers can hold: the pipeline's copies were cut so the file's bytes cost about 2× in the renderer at peak; textures, which decode to several times their file size, remain the main cost | Accepted (S8) |
 | 055 | **Session cookie cache (5 min) and rate limiting only where it matters:** `session.cookieCache` (signed `session_data` cookie, Max-Age 300, no `refreshCache`); DB-backed rate limiting only on sign-in, sign-up and password/email endpoints (`RATE_LIMIT_RULES`, built-in limits kept, `"/**": false`); the browser client never refetches the session on focus | Free hosting (M4c): without the cache every page render, API call and session check read session + user (2 queries) and every `/api/auth/*` request read and wrote `rate_limit` (2 more). Measured: dashboard 12 → 1 query, sign-in → dashboard 20 → 6–9. Trade-offs: a revoked session stays usable for up to 5 minutes; Server Components cannot renew the cache, so after 5 idle minutes the next page render reads the session again (2 queries) until an API or auth response refreshes the cookie | Accepted (Supervisor, S3) |

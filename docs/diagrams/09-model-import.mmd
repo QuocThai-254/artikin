@@ -5,13 +5,17 @@ flowchart TB
   load["3 · Load on demand<br/>GLTFLoader + three-vrm"]
   map["4 · Map humanoid bones<br/>VRM extension or bone names"]
   analyse["5 · Analyse<br/>rest deltas · skeleton layout<br/>grounding samples · colliders"]
-  idb[("IndexedDB artikin-models<br/>this browser only")]
+  idb[("IndexedDB artikin-models<br/>this browser")]
   rig["Imported rig<br/>driven by Artikin's semantic pose"]
   ref["Scene keeps a reference only<br/>source, id, name, format"]
-  server["Server<br/>never receives the file or a thumbnail of it"]
+  server["Server<br/>never receives a thumbnail or picture of it"]
+  copy[("Private copy in the account<br/>opt-in, signed in · the file only")]
+  other["Another device, same account<br/>download → SHA-256 = id check<br/>→ IndexedDB → load"]
 
   file --> check --> hash --> load --> map --> analyse
   analyse --> idb
   analyse --> rig
   rig --> ref
   ref -.->|"cloud save"| server
+  idb -.->|"opt-in upload<br/>browser → storage"| copy
+  copy -.->|"file missing on a device"| other

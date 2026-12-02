@@ -575,18 +575,44 @@ they take longer to import and can need up to ten times their size in memory, so
 phones and tablets.
 
 1. Drop a .vrm or .glb file on the dialog, or click **Choose file…**.
-2. Tick "I own this model or have permission to use it. It stays on this device and is never
-   uploaded."
+2. Tick "I own this model or have permission to use it." Signed in, **Keep a private copy in my
+   account** is also offered (see "Open your models on other devices"); for guests the box adds "It
+   stays on this device and is never uploaded."
 3. Click **Import**. The dialog shows each step, from "Reading the file" to "Saving on this
    device".
 
-When it's done you see "“name” is ready — it stays on this device." If the model has no finger
-bones, hand poses won't show on it.
+When it's done you see "“name” is ready — it stays on this device.", or "a private copy is
+uploading to your account" when you kept the copy ticked. If the model has no finger bones, hand
+poses won't show on it.
 
-The file is stored only in this browser on this device; the scene keeps just its name. Common
+The file is stored in this browser on this device; the scene keeps just its name. Common
 errors: a text .gltf, other 3D formats, files that refer to external textures, compressed meshes
 or textures, and GLB files without a humanoid skeleton Artikin can read (see "Which GLB skeletons
 work"). The error message says what is wrong, and most say how to re-export the file.
+
+### Open your models on other devices
+
+<!-- keywords: other device, another device, phone and laptop, sync model, account copy, private copy, keep in my account, cloud, upload model, download model, model not on this device -->
+
+**Keep a private copy in my account** in the import dialog uploads the file to your account, so the
+model opens wherever you sign in. Only you can access the copy. It is offered when you're signed in,
+is ticked by default, and this device remembers your choice. The dialog shows the upload size, or
+why your account can't keep the file.
+
+- The upload runs after the import. **Body model** shows its progress; if it fails, the model still
+  works here and **Retry upload** tries again.
+- A model you imported earlier is kept only when you ask: **Keep in my account** under **Body
+  model**, or in **Saved models**.
+- On another device, open the workspace signed in to the same account. The model downloads by
+  itself (**Body model** shows the progress and **Cancel**), is checked against the original file,
+  and is kept on that device too. If the download stops or fails, **Download** or **Try again**
+  starts it again.
+- **Saved models** shows how much of your account you use, for example "2 of 5 models · 120 MB of
+  400 MB". **Delete from my account** removes the copy after you confirm; your other devices then
+  show the mannequin unless they have the file.
+
+Artikin never uploads a picture of your model, so workspace thumbnails aren't updated while a scene
+shows one.
 
 ### Which GLB skeletons work
 
@@ -626,8 +652,10 @@ When a model can't be posed, the dialog says why:
 **Body model** is a section in the figure's properties.
 
 - With the mannequin shown: **Use your own model…** imports a file for this figure, and **Saved
-  models** lists the models already stored in this browser. In that list, **Use** shows a model on
-  the figure and **Remove** deletes it from this device after you confirm.
+  models** lists your models: the ones in this browser and, signed in, the ones in your account,
+  each marked **This device** or **My account**. In that list, **Use** shows a model on the figure
+  (downloading it first if needed), and the icons download it to this device, keep it in your
+  account, remove it from this device or delete it from your account, after you confirm.
 - With a model shown: **Replace…** imports a different file for this figure, and **Use mannequin**
   goes back to the Artikin mannequin, keeping the pose.
 
@@ -641,12 +669,15 @@ figure's pose is locked.
 <!-- keywords: model not showing, mannequin instead of model, other device, other browser, re-import -->
 
 **Re-import the file…** appears in the figure's properties when its model file isn't in this
-browser, for example on another device, in another browser, or after clearing site data. The
-figure then says "This model's file isn't on this device, so the mannequin is shown instead (the
-pose is kept)."
+browser, for example on another device, in another browser, or after clearing site data, and
+your account has no copy of it. The figure then says "This model's file isn't on this device, so
+the mannequin is shown instead (the pose is kept)." — or "isn't on this device or in your account"
+when you're signed in.
 
-Click **Re-import the file…** and choose the same file to see the model again. Imported models are
-never uploaded, so each device needs its own copy.
+Click **Re-import the file…** and choose the same file to see the model again. To open a model on
+all your devices without importing it each time, keep a private copy in your account (see "Open
+your models on other devices"). When the account has a copy that isn't downloaded yet, the figure
+says so and offers **Download**.
 
 ### Figure limits
 
@@ -1526,9 +1557,11 @@ only with **Drag hands & feet** (`G`). A joint that stops turning has reached it
 
 <!-- keywords: model missing, model gone, shows mannequin, vrm not showing, glb not showing -->
 
-**Re-import the file…** in the figure's properties fixes it. Imported models are stored only in
-the browser where you imported them, so another device, another browser or cleared site data
-shows the mannequin instead; the pose is kept. Choose the same file again to see the model.
+**Re-import the file…** in the figure's properties fixes it. Imported models are stored in the
+browser where you imported them, so another device, another browser or cleared site data shows the
+mannequin instead; the pose is kept. Choose the same file again to see the model. If you keep a
+private copy in your account, the model downloads by itself wherever you're signed in (see "Open
+your models on other devices"); a download that fails shows why and offers **Try again**.
 
 If an import fails, read the error in the dialog: it says what is wrong with the file, for example
 "This file refers to external files. Export a self-contained GLB or VRM (embedded textures)." Files
@@ -1579,8 +1612,10 @@ As a guest, **Not saved** means the browser storage is full or blocked; use **Sa
 - Guest drafts stay in this browser until you choose **Save to cloud**.
 - With an account, Artikin stores your name, email and password (never in plain text), your
   workspaces with a small preview image, and your presets.
-- Imported model files are never uploaded. They stay in this browser; a workspace keeps only the
-  model's name, and no preview image is taken while a figure shows an imported model.
+- Imported model files stay in this browser. Signed in, you can keep a private copy of a file in
+  your account so it opens on your other devices; only the file is uploaded, only when you choose
+  it, and only you can access it. A workspace keeps only the model's name, and no preview image is
+  taken while a figure shows an imported model.
 - **Rendering quality** is kept in this browser only.
 - An own Gemini key for the assistant stays in this browser (this tab only, unless you turn on
   **Remember on this device**); Artikin's server uses it for your request and never stores it.
@@ -1621,8 +1656,9 @@ existing character.
 <!-- keywords: own model, custom character, vrm, glb, upload -->
 
 **Use your own model…** in a figure's properties shows a VRM or GLB humanoid model on that figure,
-posed like the mannequin. The file stays on your device and is never uploaded. See "Import your own
-VRM or GLB model".
+posed like the mannequin. The file stays on your device; signed in, you can also keep a private
+copy in your account to open it on your other devices. See "Import your own VRM or GLB model" and
+"Open your models on other devices".
 
 ### Can I share a workspace with someone?
 
