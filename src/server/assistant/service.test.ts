@@ -204,13 +204,16 @@ describe("askAssistant guardrails", () => {
 
   describe("with the user's own key", () => {
     const OWN_KEY = "test-own-key-0123456789abcdefghijklmnopqrstuvw";
-    const OWN_CONFIG = readAssistantConfig({
-      GROQ_API_KEY: "groq-site-key-0123456789",
-      AI_GEMINI_BASE_URL: "http://localhost:3999/v1beta/openai/",
-      AI_SUPERVISOR_MODELS: "groq:site-router,gemini:own-router",
-      AI_GUIDE_MODELS: "groq:site-guide,gemini:own-guide",
-      AI_VISION_MODELS: "gemini:own-vision",
-    });
+    const OWN_CONFIG = readAssistantConfig(
+      {
+        GROQ_API_KEY: "groq-site-key-0123456789",
+        AI_GEMINI_BASE_URL: "http://localhost:3999/v1beta/openai/",
+        AI_SUPERVISOR_MODELS: "groq:site-router,gemini:own-router",
+        AI_GUIDE_MODELS: "groq:site-guide,gemini:own-guide",
+        AI_VISION_MODELS: "gemini:own-vision",
+      },
+      { e2eBuild: false },
+    );
 
     function ownProvider(answers: Record<string, unknown>) {
       const calls: { url: string; model: string; authorization: string | null }[] = [];

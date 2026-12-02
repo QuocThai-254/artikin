@@ -7,8 +7,17 @@ import type { AssistantAvailability } from "@/features/assistant/contract";
 /**
  * AI assistant configuration from environment variables (ARCHITECTURE §9.13, §16.1). Everything is
  * optional: without any provider key the assistant is disabled and invisible. Keys never leave the
- * server and are never logged.
+ * server and are never logged. E2E builds use local mock providers only (see `E2E_BUILD`).
  */
+
+/**
+ * A build made with `NEXT_PUBLIC_E2E=1`. next.config.ts inlines the flag at build time ("0" in every
+ * other build), so the runtime environment can't switch it off. Such a build calls only providers at
+ * plain `http://` on this machine (the E2E mock): a test server that loads the owner's real key from
+ * `.env.local` never reaches a real AI provider (AGENTS.md rule 2) and, without a mock, answers
+ * `503 AI_NOT_CONFIGURED`.
+ */
+const E2E_BUILD = process.env.NEXT_PUBLIC_E2E === "1";
 
 export const AI_PROVIDER_IDS = ["gemini", "openrouter", "groq", "custom"] as const;
 export type AiProviderId = (typeof AI_PROVIDER_IDS)[number];
@@ -46,7 +55,10 @@ export interface AssistantConfig {
   limits: AssistantLimits;
   /** Refuse requests from the EEA, Switzerland and the UK (free-tier terms). */
   regionRestriction: boolean;
-  /** The Gemini models of each role's configured chain, in order, whether or not the site has a Gemini key. */
+  /**
+   * The Gemini models of each role's configured chain, in order, whether or not the site has a Gemini
+   * key (none in an E2E build without a local Gemini mock).
+   */
   geminiModels: Readonly<Record<AiRole, readonly string[]>>;
   /** Gemini's OpenAI-compatible base URL (`AI_GEMINI_BASE_URL` may point it at a local mock). */
   geminiBaseUrl: string;
@@ -111,12 +123,22 @@ const AssistantEnvSchema = z.object({
   BETTER_AUTH_URL: optionalText,
 });
 
-/** `https://…`, or `http://localhost…` (local mock servers in tests). */
-function isAllowedBaseUrl(value: string): boolean {
+/** Plain `http://` on this machine: a local mock provider in tests. */
+function isLocalMockUrl(value: string): boolean {
   try {
     const url = new URL(value);
-    if (url.protocol === "https:") return true;
     return url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+  } catch {
+    return false;
+  }
+}
+
+/** `https://…` or a local mock; in an E2E build a local mock only. */
+function isAllowedBaseUrl(value: string, e2eBuild = false): boolean {
+  if (isLocalMockUrl(value)) return true;
+  if (e2eBuild) return false;
+  try {
+    return new URL(value).protocol === "https:";
   } catch {
     return false;
   }
@@ -145,18 +167,31 @@ export function parseModelChain(value: string): { entries: { provider: AiProvide
   return { entries, skipped };
 }
 
+export interface AssistantBuildOptions {
+  /** Read the environment as an E2E build does (default: this build's inlined flag). */
+  e2eBuild?: boolean;
+}
+
 /** Reads the assistant configuration from an environment (pure; `getAssistantConfig` memoizes). */
-export function readAssistantConfig(env: Readonly<Record<string, string | undefined>> = process.env): AssistantConfig {
+export function readAssistantConfig(
+  env: Readonly<Record<string, string | undefined>> = process.env,
+  { e2eBuild = E2E_BUILD }: AssistantBuildOptions = {},
+): AssistantConfig {
   const parsed = AssistantEnvSchema.safeParse(env);
   if (!parsed.success) {
     throw new Error(`Invalid assistant environment: ${z.prettifyError(parsed.error)}`);
   }
   const vars = parsed.data;
   const geminiBaseUrl =
-    vars.AI_GEMINI_BASE_URL && isAllowedBaseUrl(vars.AI_GEMINI_BASE_URL) ? vars.AI_GEMINI_BASE_URL : PROVIDERS.gemini.baseUrl;
+    vars.AI_GEMINI_BASE_URL && isAllowedBaseUrl(vars.AI_GEMINI_BASE_URL, e2eBuild) ? vars.AI_GEMINI_BASE_URL : PROVIDERS.gemini.baseUrl;
+  // Only false in an E2E build without a local Gemini mock: then neither the site's key nor a
+  // user's own key may reach Gemini.
+  const geminiReachable = isAllowedBaseUrl(geminiBaseUrl, e2eBuild);
   const providers = new Map<AiProviderId, AiProvider>();
   const add = (id: AiProviderId, apiKey: string | undefined, baseUrl = PROVIDERS[id].baseUrl, headers: Record<string, string> = {}) => {
-    if (apiKey && baseUrl) providers.set(id, { id, label: PROVIDERS[id].label, baseUrl, apiKey, headers });
+    if (apiKey && baseUrl && isAllowedBaseUrl(baseUrl, e2eBuild)) {
+      providers.set(id, { id, label: PROVIDERS[id].label, baseUrl, apiKey, headers });
+    }
   };
   add("gemini", vars.GEMINI_API_KEY, geminiBaseUrl);
   add("openrouter", vars.OPENROUTER_API_KEY, undefined, {
@@ -165,9 +200,7 @@ export function readAssistantConfig(env: Readonly<Record<string, string | undefi
     ...(vars.BETTER_AUTH_URL && isAllowedBaseUrl(vars.BETTER_AUTH_URL) ? { "HTTP-Referer": vars.BETTER_AUTH_URL } : {}),
   });
   add("groq", vars.GROQ_API_KEY);
-  if (vars.AI_CUSTOM_BASE_URL && isAllowedBaseUrl(vars.AI_CUSTOM_BASE_URL)) {
-    add("custom", vars.AI_CUSTOM_API_KEY, vars.AI_CUSTOM_BASE_URL);
-  }
+  add("custom", vars.AI_CUSTOM_API_KEY, vars.AI_CUSTOM_BASE_URL);
 
   const overrides: Record<AiRole, string | undefined> = {
     supervisor: vars.AI_SUPERVISOR_MODELS,
@@ -184,7 +217,9 @@ export function readAssistantConfig(env: Readonly<Record<string, string | undefi
     for (const entry of entries) {
       const provider = providers.get(entry.provider);
       const key = `${entry.provider}:${entry.model}`;
-      if (entry.provider === "gemini" && !geminiModels[role].includes(entry.model)) geminiModels[role].push(entry.model);
+      if (entry.provider === "gemini" && geminiReachable && !geminiModels[role].includes(entry.model)) {
+        geminiModels[role].push(entry.model);
+      }
       if (!provider || seen.has(key)) continue;
       seen.add(key);
       chains[role].push({ provider, model: entry.model });

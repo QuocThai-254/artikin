@@ -51,11 +51,14 @@ describe("readOwnKey", () => {
 
 describe("ownKeyChains", () => {
   it("runs only the chains' Gemini models, with the user's key and never the site's", () => {
-    const config = readAssistantConfig({
-      GEMINI_API_KEY: SITE_KEY,
-      GROQ_API_KEY: "groq-site-key",
-      AI_VISION_MODELS: "groq:x,gemini:eyes",
-    });
+    const config = readAssistantConfig(
+      {
+        GEMINI_API_KEY: SITE_KEY,
+        GROQ_API_KEY: "groq-site-key",
+        AI_VISION_MODELS: "groq:x,gemini:eyes",
+      },
+      { e2eBuild: false },
+    );
     const chains = ownKeyChains(config, OWN_KEY);
     expect(chains.supervisor.map((entry) => entry.model)).toEqual([
       "gemini-3.5-flash-lite",
@@ -77,10 +80,13 @@ describe("ownKeyChains", () => {
 
 describe("checkOwnKey", () => {
   let testDb: TestDatabase;
-  const CONFIG = readAssistantConfig({
-    GROQ_API_KEY: "groq-site-key",
-    AI_GEMINI_BASE_URL: "http://localhost:3999/v1beta/openai/",
-  });
+  const CONFIG = readAssistantConfig(
+    {
+      GROQ_API_KEY: "groq-site-key",
+      AI_GEMINI_BASE_URL: "http://localhost:3999/v1beta/openai/",
+    },
+    { e2eBuild: false },
+  );
 
   beforeAll(async () => {
     testDb = await createTestDb();
@@ -158,5 +164,26 @@ describe("checkOwnKey", () => {
     });
     expect(ok.calls).toHaveLength(KEY_CHECKS_PER_HOUR);
     await expect(check(ok.fetch, "bob")).resolves.toMatchObject({ ok: true });
+  });
+
+  it("refuses where own keys are off — e.g. an E2E build without a local Gemini mock — without counting or calling", async () => {
+    const e2eConfig = readAssistantConfig(
+      {
+        GEMINI_API_KEY: SITE_KEY,
+        GROQ_API_KEY: "groq-site-key",
+        AI_CUSTOM_BASE_URL: "http://localhost:3999/v1",
+        AI_CUSTOM_API_KEY: "mock",
+        AI_SUPERVISOR_MODELS: "custom:router,gemini:router",
+        AI_GUIDE_MODELS: "custom:guide,gemini:guide",
+      },
+      { e2eBuild: true },
+    );
+    expect(e2eConfig).toMatchObject({ enabled: true, ownKeyEnabled: false });
+    const ok = provider(() => Response.json({ data: [] }));
+    await expect(
+      checkOwnKey("ana", OWN_KEY, { db: testDb.db, config: e2eConfig, fetch: ok.fetch }),
+    ).rejects.toMatchObject({ status: 503, code: "AI_NOT_CONFIGURED" });
+    expect(ok.calls).toHaveLength(0);
+    expect(await testDb.db.select().from(aiUsage)).toHaveLength(0);
   });
 });

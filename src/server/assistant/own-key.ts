@@ -7,7 +7,11 @@ import {
 } from "@/features/assistant/contract";
 import type { Database } from "@/lib/db";
 
-import { AssistantOwnKeyError, AssistantProviderError } from "../errors";
+import {
+  AssistantNotConfiguredError,
+  AssistantOwnKeyError,
+  AssistantProviderError,
+} from "../errors";
 import {
   type AiModel,
   type AiProvider,
@@ -63,13 +67,17 @@ export interface KeyCheckDeps {
  * Asks Gemini to list its models with the key (`GET {base}/models`, no model call, no cost):
  * 200 → valid; 429 → valid but rate-limited now; a refused key → 400 `AI_USER_KEY_INVALID`;
  * anything else → 502. Counted per user and hour first (`KEY_CHECKS_PER_HOUR`), so the endpoint
- * can't be used to test keys in bulk.
+ * can't be used to test keys in bulk. Refused (503) where own keys aren't set up, such as an E2E
+ * build without a local Gemini mock.
  */
 export async function checkOwnKey(
   userId: string,
   key: string,
   deps: KeyCheckDeps,
 ): Promise<AssistantKeyCheckResponse> {
+  if (!deps.config.ownKeyEnabled) {
+    throw new AssistantNotConfiguredError("Using your own key isn't set up on this site.");
+  }
   await consumeKeyCheck(deps.db, userId, new Date((deps.now ?? Date.now)()));
   const fetchImpl = deps.fetch ?? globalThis.fetch;
   let response: Response;

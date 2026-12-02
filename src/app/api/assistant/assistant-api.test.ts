@@ -36,7 +36,8 @@ vi.mock("@/server/assistant/guide", async (importOriginal) => {
   return { ...actual, loadGuide: async () => guide };
 });
 
-// E2E builds honor the simulated country header (region.ts reads this when it is imported).
+// These routes run as an E2E build: region.ts honors the simulated country header and config.ts keeps
+// only local mock providers (both read the flag when they are imported).
 vi.stubEnv("NEXT_PUBLIC_E2E", "1");
 const route = await import("./route");
 const keyCheckRoute = await import("./key-check/route");
@@ -158,6 +159,31 @@ describe("/api/assistant route handlers", () => {
     expect(response.status).toBe(503);
     expect(await errorOf(response)).toMatchObject({ code: "AI_NOT_CONFIGURED" });
     expect((await get()).status).toBe(503);
+  });
+
+  it("never reaches a real provider in an E2E build: real keys without local mock URLs leave it off", async () => {
+    // Like a Playwright server that loads the owner's .env.local (AGENTS.md rule 2).
+    configure({
+      GEMINI_API_KEY: "site-gemini-key-0123456789",
+      OPENROUTER_API_KEY: "site-openrouter-key",
+      GROQ_API_KEY: "site-groq-key",
+      AI_GEMINI_BASE_URL: "https://generativelanguage.googleapis.com/v1beta/openai/",
+    });
+    const fetch = vi.fn(async () => Response.json({}));
+    vi.stubGlobal("fetch", fetch);
+    const ownKey = { "x-artikin-ai-key": "test-own-key-0123456789abcdefghijklmnopqrstuvw" };
+    const keyCheck = () =>
+      keyCheckRoute.POST(
+        new Request(`${ORIGIN}/api/assistant/key-check`, { method: "POST", headers: { "content-type": "application/json", ...ownKey }, body: "{}" }),
+        { params: Promise.resolve({}) },
+      );
+    const question = { message: "How do I lock the pose?" };
+    for (const send of [() => get(), () => post(question), () => post(question, ownKey), keyCheck]) {
+      const response = await send();
+      expect(response.status).toBe(503);
+      expect(await errorOf(response)).toMatchObject({ code: "AI_NOT_CONFIGURED" });
+    }
+    expect(fetch).not.toHaveBeenCalled();
   });
 
   it("refuses restricted regions unless the restriction is off", async () => {
