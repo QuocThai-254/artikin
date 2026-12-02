@@ -1956,6 +1956,14 @@ key icon) and next to `429 AI_QUOTA_REACHED` and `503 AI_BUSY` errors.
 takes a rebuild / redeploy); `/editor/[workspaceId]` computes it per request. Both pages wrap the editor
 in `AssistantAvailabilityProvider`; without a provider nothing of the assistant renders.
 
+**E2E builds** (`NEXT_PUBLIC_E2E=1`; next.config.ts inlines the flag at build time, so the runtime
+environment can't change it) call only local mock providers. `readAssistantConfig` ignores every
+provider whose base URL isn't plain `http://` on localhost (`localhost`, `127.0.0.1`, `[::1]`); Gemini,
+for the site's key and users' own keys alike, is ignored unless `AI_GEMINI_BASE_URL` points at the
+mock. With nothing left the assistant is off (`503 AI_NOT_CONFIGURED`, own keys too), so an E2E server
+that loads the owner's real key from `.env.local` never reaches a real AI provider (AGENTS.md rule 2).
+Normal builds — the live site, the owner's eval server — are unchanged.
+
 **UI** (ADR-068). The toolbar button sits before the cloud slot from `md` up (`toolbar-assistant`), the
 More menu item below `md` (`toolbar-more-assistant`); both only when enabled. The panel is a non-modal
 `role="dialog"`: from `lg` it is docked over the Properties column inside the editor grid, so the
@@ -1982,14 +1990,6 @@ module store (`assistant-store.ts`, ≤ 40 messages) and is lost on reload. Test
 the pre-filter (attacks in English and Vietnamese, obfuscated, and tricky legitimate questions),
 supervisor routing, fail-closed and heuristics, the guide agent's data blocks, status and canary,
 retrieval ranking on the real guide, the pose agent and its description sanitizer, the service's
-**E2E builds** (`NEXT_PUBLIC_E2E=1`; next.config.ts inlines the flag at build time, so the runtime
-environment can't change it) call only local mock providers. `readAssistantConfig` ignores every
-provider whose base URL isn't plain `http://` on localhost (`localhost`, `127.0.0.1`, `[::1]`); Gemini,
-for the site's key and users' own keys alike, is ignored unless `AI_GEMINI_BASE_URL` points at the
-mock. With nothing left the assistant is off (`503 AI_NOT_CONFIGURED`, own keys too), so an E2E server
-that loads the owner's real key from `.env.local` never reaches a real AI provider (AGENTS.md rule 2).
-Normal builds — the live site, the owner's eval server — are unchanged.
-
 guardrails with scripted chains, image validation (PNG, JPEG, WebP headers), region, quotas under
 concurrency, the route (scripted `fetch`), the panel (refused turns kept out of the history), the pose
 result with S2's `synthesizeDetection`. E2E (TEST_PLAN §4.24) against `tests/e2e/mock-llm/server.mjs`,
