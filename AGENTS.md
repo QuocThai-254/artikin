@@ -7,6 +7,7 @@ Before doing anything, read in full:
 2. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — tech stack, structure, data model, API, 3D engine
 3. [docs/PROGRESS.md](docs/PROGRESS.md) — status, task board, ownership, handoff notes
 4. [docs/USER_GUIDE.md](docs/USER_GUIDE.md) — end-user guide to every control and shortcut; update it when you change the UI (tests DOC-01, DOC-02)
+5. [docs/handoff/README.md](docs/handoff/README.md) — the owner's working agreements, the current state and open items (start here when you take over in a new chat)
 
 ## Language
 

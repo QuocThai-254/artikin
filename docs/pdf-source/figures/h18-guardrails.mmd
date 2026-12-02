@@ -1,0 +1,30 @@
+flowchart TB
+  in["Message · optional photo · last turns · figure name<br/>signed-in user who accepted the notice"]
+  subgraph g0["0 · Before any AI call · deterministic code"]
+    g0a{"Session · region · size<br/>schema · image OK?"}
+    g0b{"Injection pattern?<br/>EN + VI, normalized"}
+    g0c{"Quota left?<br/>user 40 · site 400"}
+  end
+  subgraph g1["1 · Supervisor · structured output only, no free text"]
+    g1a{"Route?<br/>guide · pose · unsupported"}
+  end
+  subgraph g2["2 · Agent output checks"]
+    g2a{"Guide answer OK?<br/>status · canary · length"}
+    g2b{"Person found?<br/>keypoints validated"}
+  end
+  in --> g0a
+  g0a -->|"no"| err["4xx error"]
+  g0a -->|"yes"| g0b
+  g0b -->|"yes"| refuse(["Canned reply: not supported<br/>written by the server · en / vi"])
+  g0b -->|"no"| g0c
+  g0c -->|"no"| e429["429 AI_QUOTA_REACHED"]
+  g0c -->|"yes"| g1a
+  g1a -->|"unsupported<br/>invalid output"| refuse
+  g1a -->|"guide"| g2a
+  g1a -->|"pose + photo"| g2b
+  g2a -->|"out of scope<br/>prompt leak"| refuse
+  g2a -->|"yes"| okg(["Answer · safe Markdown<br/>no HTML, no links"])
+  g2b -->|"no"| nf(["Canned reply<br/>no person found"])
+  g2b -->|"yes"| okp(["Keypoints → pose fitter<br/>description cleaned"])
+  classDef refuse fill:#fdeaea,stroke:#c75b5b,color:#4d1414
+  class refuse,nf refuse

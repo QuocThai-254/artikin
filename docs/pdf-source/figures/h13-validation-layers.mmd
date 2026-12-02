@@ -1,0 +1,31 @@
+flowchart TB
+  subgraph client["1 · In the browser"]
+    c1["Editor store<br/>clamps every joint to its range of motion<br/>refuses edits while locked"]
+    c2["Autosave engine<br/>skips unchanged saves · checks the size before sending"]
+  end
+  subgraph server["2 · Vercel function · PATCH /api/workspaces/[id]"]
+    s1{"Valid session?<br/>signed 5-min cookie cache,<br/>else the session row"}
+    s2{"JSON body<br/>≤ 640 KB?"}
+    s3{"Schema valid? (zod)<br/>scene structure · name 1–60 characters<br/>thumbnail is a PNG / JPEG / WebP image"}
+    s4{"Sizes OK?<br/>scene ≤ 256 KB · thumbnail ≤ 300 KB"}
+    s5["Normalise the scene<br/>migrate old versions · drop unknown keys<br/>clamp poses to the range of motion again"]
+    s6{"Owned by this user and<br/>unchanged since baseUpdatedAt?"}
+    s7["Create and duplicate only<br/>lock the user's row, at most 5 workspaces"]
+  end
+  subgraph db["3 · PostgreSQL"]
+    d1["Constraints<br/>NOT NULL · foreign key to user (cascade)<br/>name not blank · updated_at set by the database"]
+  end
+  c1 --> c2 --> s1
+  s1 -->|"no"| e401["401 UNAUTHORIZED"]
+  s1 -->|"yes"| s2
+  s2 -->|"no"| e413a["400 not JSON · 413 too large"]
+  s2 -->|"yes"| s3
+  s3 -->|"no"| e400["400 VALIDATION_ERROR"]
+  s3 -->|"yes"| s4
+  s4 -->|"no"| e413["413 PAYLOAD_TOO_LARGE"]
+  s4 -->|"yes"| s5 --> s6
+  s6 -->|"someone else's or missing"| e404["404 NOT_FOUND"]
+  s6 -->|"changed in another tab"| e409["409 CONFLICT · dialog"]
+  s6 -->|"yes"| d1 --> ok(["200 · saved, new updatedAt"])
+  s5 -.-> s7
+  s7 -.->|"over the limit"| e409b["409 WORKSPACE_LIMIT_REACHED"]

@@ -1,0 +1,32 @@
+flowchart TB
+  subgraph browser["1 · User's browser · this device only"]
+    direction LR
+    cookies["Cookies<br/>better-auth.session_token · HttpOnly · 30 days<br/>better-auth.session_data · signed cache · 5 min<br/>artikin_auth · sign-in hint, no personal data"]
+    local["localStorage<br/>artikin:draft:v1 · guest scene<br/>artikin:prefs:v1 · rendering quality<br/>artikin:assistant-consent:v1<br/>artikin:assistant-own-key:v1 · own Gemini key,<br/>only with Remember on this device"]
+    sess["sessionStorage<br/>artikin:import-intent · one-time, 30 min<br/>artikin:assistant-own-key:v1 · own Gemini key,<br/>this tab only"]
+    idb["IndexedDB artikin-models<br/>your own VRM / GLB files<br/>≤ 200 MB each, never uploaded"]
+  end
+    cookies ~~~ local ~~~ sess ~~~ idb
+  subgraph vercel["2 · Vercel"]
+    direction LR
+    env["Environment variables · encrypted<br/>DATABASE_URL · BETTER_AUTH_SECRET · BETTER_AUTH_URL<br/>GEMINI_API_KEY · optional OPENROUTER_API_KEY, GROQ_API_KEY"] -.->|"read at start"| fn["Node.js functions · sin1<br/>stateless, keep no user data<br/>no chat history, no photos,<br/>never store a user's own key"]
+    fn -.-> logs["Runtime logs<br/>no emails, tokens, passwords,<br/>messages or photos"]
+  end
+  subgraph neon["3 · Neon Postgres · aws-ap-southeast-1"]
+    direction LR
+    accounts["user · account<br/>name, email<br/>scrypt password hash"]
+    sessions["session<br/>token, expiry<br/>IP, browser"]
+    ws["workspace · max 5 per user<br/>scene JSON ≤ 256 KB<br/>thumbnail ≤ 300 KB"]
+    presets["figure_preset · max 50 per user<br/>body ± pose JSON ≤ 16 KB"]
+    usage["ai_usage · daily counters<br/>messages and photo readings<br/>per user and for the site"]
+    misc["rate_limit · verification<br/>drizzle.__drizzle_migrations"]
+    accounts ~~~ sessions ~~~ ws ~~~ presets ~~~ usage ~~~ misc
+  end
+  subgraph ai["4 · AI provider · only when the assistant is used"]
+    direction LR
+    gem["Google Gemini (free tier)<br/>OpenRouter · Groq as fallbacks<br/>or the user's own Gemini key"] ~~~ sent["Receives the message, the last turns,<br/>the figure's name and an attached photo<br/>free plans may review them and use them to improve the models"]
+  end
+  browser -->|"HTTPS · cookies go with each request"| vercel
+  vercel -->|"pooled SQL over TLS"| neon
+  neon ~~~ ai
+  vercel -.->|"HTTPS · chat completions, only for the assistant"| ai

@@ -1,0 +1,25 @@
+flowchart TB
+  msg["User message · optional photo · last turns"]
+  guard["Guardrails · code<br/>session · region · size · quota<br/>injection pre-filter → canned reply"]
+  sup{{"Supervisor · LLM call 1<br/>classifies only<br/>guide · pose · unsupported"}}
+  ret["Retrieve · code<br/>BM25 over USER_GUIDE.md<br/>best tasks ≤ 2,500 tokens"]
+  gl{{"Guide agent · LLM call 2<br/>answers only from the excerpts<br/>out of scope → canned reply"}}
+  can["Canned reply · code<br/>'not supported'<br/>en / vi"]
+  vl{{"Pose agent · LLM call 2<br/>vision model reads<br/>27 keypoints"}}
+  fit["Pose fitter · code<br/>in the browser<br/>keypoints → joint angles<br/>within joint limits"]
+  out["Assistant panel · browser<br/>safe Markdown<br/>Apply · Add figure · Match camera"]
+  msg --> guard --> sup
+  sup -->|"guide"| ret --> gl --> out
+  sup -->|"unsupported"| can --> out
+  sup -->|"pose + photo"| vl --> fit --> out
+  subgraph prov["Every LLM call · llm.ts · one OpenAI-compatible client · fallback chain"]
+    direction LR
+    m1["gemini-3.5-flash-lite"] -->|"429 · 5xx · timeout"| m2["gemini-3.1-flash-lite"] -->|"next"| m3["next model in the chain"]
+  end
+  out ~~~ prov
+  classDef llm fill:#fff1d6,stroke:#d08a1e,color:#3d2600
+  classDef code fill:#eaf1ff,stroke:#5b7fc7,color:#14284d
+  classDef refuse fill:#fdeaea,stroke:#c75b5b,color:#4d1414
+  class sup,gl,vl llm
+  class guard,ret,fit,out code
+  class can refuse

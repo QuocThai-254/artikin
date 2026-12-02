@@ -1,0 +1,14 @@
+flowchart TD
+  M["Tin nhắn, có thể kèm ảnh"] --> C0{"Có ảnh nhưng site<br/>chưa bật đọc ảnh?"}
+  C0 -->|có| E1["503 AI_NOT_CONFIGURED"]
+  C0 -->|không| PF{"prefilter.ts:<br/>vi phạm rule?"}
+  PF -->|có| X1["Câu từ chối cố định<br/>không gọi LLM"]
+  PF -->|không| SUP["Supervisor, LLM lần 1<br/>trả về route"]
+  SUP -->|"mọi model bận hoặc timeout"| H{"Heuristic:<br/>có ảnh?"}
+  H -->|có| PA
+  H -->|không| GA
+  SUP --> D{"route"}
+  D -->|"unsupported, injection,<br/>JSON sai"| X2["Câu từ chối cố định"]
+  D -->|"pose, không có ảnh"| X3["Câu cố định:<br/>hãy đính kèm ảnh"]
+  D -->|"pose, có ảnh"| PA["Pose agent<br/>readPoseFromImage()"]
+  D -->|guide| GA["Guide agent<br/>answerFromGuide()"]

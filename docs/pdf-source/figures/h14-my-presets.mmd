@@ -1,0 +1,26 @@
+sequenceDiagram
+  autonumber
+  actor U as User
+  participant E as Editor (browser)
+  participant A as API · /api/presets
+  participant DB as Neon · figure_preset
+
+  U->>E: Save as my preset… (name, include pose and hands)
+  E->>E: Capture the figure: base body preset, proportions,<br/>material (+ joint and finger angles)
+  E->>A: POST /api/presets
+  A->>A: Session · JSON ≤ 32 KB · schema (zod) · clamp · ≤ 16 KB
+  A->>DB: Lock the user's row, count, INSERT
+  alt Fewer than 50 presets
+    DB-->>A: New preset
+    A-->>E: 201 · added to the Mine list
+  else 50 presets already
+    A-->>E: 409 PRESET_LIMIT_REACHED
+  end
+  U->>E: Later, in any workspace or device: open Mine or Add figure
+  E->>A: GET /api/presets (only on first need, then kept in memory)
+  A->>DB: The user's presets, validated again
+  DB-->>A: Rows
+  A-->>E: presets + limit
+  U->>E: Apply to the selected figure
+  E->>E: One undo step · clamped to joint limits · pose lock respected<br/>keeps the figure's place and heading
+  Note over E,DB: Rename = PATCH, delete = DELETE. Another user's preset answers 404.
