@@ -2,31 +2,32 @@ flowchart TB
   subgraph browser["1 · User's browser · this device only"]
     direction LR
     cookies["Cookies<br/>better-auth.session_token · HttpOnly · 30 days<br/>better-auth.session_data · signed cache · 5 min<br/>artikin_auth · sign-in hint, no personal data"]
-    local["localStorage<br/>artikin:draft:v1 · guest scene<br/>artikin:prefs:v1 · rendering quality<br/>artikin:assistant-consent:v1<br/>artikin:assistant-own-key:v1 · own Gemini key,<br/>only with Remember on this device"]
+    local["localStorage<br/>artikin:draft:v1 · guest scene<br/>artikin:prefs:v1 · rendering quality<br/>artikin:assistant-consent:v1<br/>artikin:assistant-own-key:v1 · own Gemini key,<br/>only with Remember on this device<br/>artikin:model-copy:v1 · keep-a-copy choice"]
     sess["sessionStorage<br/>artikin:import-intent · one-time, 30 min<br/>artikin:assistant-own-key:v1 · own Gemini key,<br/>this tab only"]
-    idb["IndexedDB artikin-models<br/>your own VRM / GLB files<br/>≤ 200 MB each, never uploaded"]
+    idb["IndexedDB artikin-models<br/>your own VRM / GLB files, ≤ 200 MB each<br/>uploaded only as an opt-in private copy"]
   end
     cookies ~~~ local ~~~ sess ~~~ idb
   subgraph vercel["2 · Vercel"]
     direction LR
-    env["Environment variables · encrypted<br/>DATABASE_URL · BETTER_AUTH_SECRET · BETTER_AUTH_URL<br/>GEMINI_API_KEY · optional OPENROUTER_API_KEY, GROQ_API_KEY"] -.->|"read at start"| fn["Node.js functions · sin1<br/>stateless, keep no user data<br/>no chat history, no photos,<br/>never store a user's own key"]
+    env["Environment variables · encrypted<br/>DATABASE_URL · BETTER_AUTH_SECRET · BETTER_AUTH_URL<br/>GEMINI_API_KEY · optional OPENROUTER_API_KEY, GROQ_API_KEY<br/>BLOB_STORE_ID · added by connecting the Blob store"] -.->|"read at start"| fn["Node.js functions · sin1<br/>stateless, keep no user data<br/>no chat history, no photos,<br/>never store a user's own key"]
     fn -.-> logs["Runtime logs<br/>no emails, tokens, passwords,<br/>messages or photos"]
+    fn -.->|"signed links"| blob[("Blob store · private · optional<br/>models/#lt;user id#gt;/#lt;SHA-256#gt;.glb<br/>only the copies users chose to keep<br/>only that account can download one")]
   end
   subgraph neon["3 · Neon Postgres · aws-ap-southeast-1"]
     direction LR
-    accounts["user · account<br/>name, email<br/>scrypt password hash"]
-    sessions["session<br/>token, expiry<br/>IP, browser"]
+    accounts["user · account · session<br/>name, email, scrypt password hash<br/>session token, expiry, IP, browser"]
     ws["workspace · max 5 per user<br/>scene JSON ≤ 256 KB<br/>thumbnail ≤ 300 KB"]
     presets["figure_preset · max 50 per user<br/>body ± pose JSON ≤ 16 KB"]
-    usage["ai_usage · daily counters<br/>messages and photo readings<br/>per user and for the site"]
+    usage["ai_usage · model_usage · counters<br/>assistant: messages, photos per day<br/>models: uploads, bytes per month"]
+    models["user_model · max 5 per user, 400 MB<br/>SHA-256 id, name, format, size, status"]
     misc["rate_limit · verification<br/>drizzle.__drizzle_migrations"]
-    accounts ~~~ sessions ~~~ ws ~~~ presets ~~~ usage ~~~ misc
+    accounts ~~~ ws ~~~ presets ~~~ models ~~~ usage ~~~ misc
   end
   subgraph ai["4 · AI provider · only when the assistant is used"]
     direction LR
     gem["Google Gemini (free tier)<br/>OpenRouter · Groq as fallbacks<br/>or the user's own Gemini key"] ~~~ sent["Receives the message, the last turns,<br/>the figure's name and an attached photo<br/>free plans may review them and use them to improve the models"]
   end
-  browser -->|"HTTPS · cookies go with each request"| vercel
+  browser -->|"HTTPS · cookies go with each request<br/>opt-in model copies go straight to the Blob store"| vercel
   vercel -->|"pooled SQL over TLS"| neon
   neon ~~~ ai
   vercel -.->|"HTTPS · chat completions, only for the assistant"| ai

@@ -42,6 +42,7 @@
   .cover img { width: 100%; border-radius: 4px; border: 1px solid #dddddd; margin: 4mm 0 7mm; box-sizing: border-box; }
   table.meta { width: auto; font-size: 10pt; }
   table.meta td { border: none; padding: 0.8mm 5mm 0.8mm 0; }
+  table.meta td:first-child { white-space: nowrap; }
   .toc ol { font-size: 11.5pt; line-height: 1.9; }
   .muted { color: #666666; font-size: 9pt; }
   .keep { page-break-inside: avoid; break-inside: avoid; }
@@ -56,7 +57,7 @@
   <table class="meta">
     <tr><td><b>Website</b></td><td><a href="https://artikin.vercel.app">https://artikin.vercel.app</a></td></tr>
     <tr><td><b>Mã nguồn</b></td><td><a href="https://github.com/QuocThai-254/artikin">https://github.com/QuocThai-254/artikin</a></td></tr>
-    <tr><td><b>Phiên bản</b></td><td>01/12/2026 · v1, v1.1 (import model riêng), khuôn mặt theo preset, My presets, trợ lý AI có guardrail, key Gemini riêng</td></tr>
+    <tr><td><b>Phiên bản</b></td><td>02/12/2026 · v1, v1.1 (import model riêng, nhận nhiều kiểu tên xương, bản sao model trong tài khoản), khuôn mặt theo preset, My presets, trợ lý AI có guardrail, key Gemini riêng</td></tr>
     <tr><td><b>Tài liệu gốc</b></td><td><code>docs/ARCHITECTURE.md</code>, <code>docs/USER_GUIDE.md</code> và <code>docs/diagrams/</code> trong repo (tiếng Anh)</td></tr>
   </table>
 </div>
@@ -69,14 +70,14 @@
     <li><a href="#s3">Đường đi của một request</a></li>
     <li><a href="#s4">Các lớp code và từng component</a></li>
     <li><a href="#s5">Editor 3D và khuôn mặt hình nhân</a></li>
-    <li><a href="#s6">Import model riêng</a></li>
+    <li><a href="#s6">Import model riêng</a> <span class="new">MỚI</span></li>
     <li><a href="#s7">Preset riêng (My presets)</a></li>
     <li><a href="#s8">Trợ lý AI (Assistant)</a></li>
     <li><a href="#s9">Kiến trúc AI và guardrail</a> <span class="new">MỚI</span></li>
     <li><a href="#s10">Đăng nhập và phiên</a></li>
     <li><a href="#s11">Tự lưu lên cloud</a></li>
-    <li><a href="#s12">Cách host</a></li>
-    <li><a href="#s13">Dữ liệu lưu ở đâu</a></li>
+    <li><a href="#s12">Cách host</a> <span class="new">MỚI</span></li>
+    <li><a href="#s13">Dữ liệu lưu ở đâu</a> <span class="new">MỚI</span></li>
     <li><a href="#s14">Dữ liệu được kiểm tra thế nào</a></li>
     <li><a href="#s15">Bạn tự kiểm tra thế nào</a></li>
   </ol>
@@ -86,7 +87,7 @@
     <li>Hình 6, 9, 11, 12 và 16 là ảnh chụp từ <code>docs/screenshots/</code>.</li>
     <li>Các hình còn lại có trong repo, thư mục <code>docs/diagrams/</code>.</li>
   </ul>
-  <p class="muted">Bản cập nhật 01/12/2026 thêm sơ đồ luồng xử lý một tin nhắn trong code (mục 9, Hình 15). Bản 30/11/2026 thêm trợ lý AI (mục 8), kiến trúc AI và guardrail (mục 9), chức năng dùng key Gemini riêng khi hết lượt, và hướng dẫn sử dụng <code>docs/USER_GUIDE.md</code>. Bản 27/11/2026 thêm khuôn mặt cho hình nhân (mục 5) và My presets (mục 7). Các chỗ mới được đánh dấu <span class="new">MỚI</span>.</p>
+  <p class="muted">Bản cập nhật 02/12/2026: import GLB nhận thêm nhiều kiểu tên xương và báo lỗi rõ hơn; model có thể giữ bản sao riêng trong tài khoản để mở trên máy khác (mục 6, 12, 13, 14; vẽ lại Hình 3, 7, 19, 20, 21 và 22). Bản 01/12/2026 thêm sơ đồ luồng xử lý một tin nhắn trong code (mục 9, Hình 15). Bản 30/11/2026 thêm trợ lý AI (mục 8), kiến trúc AI và guardrail (mục 9), chức năng dùng key Gemini riêng khi hết lượt, và hướng dẫn sử dụng <code>docs/USER_GUIDE.md</code>. Bản 27/11/2026 thêm khuôn mặt cho hình nhân (mục 5) và My presets (mục 7). Các chỗ mới được đánh dấu <span class="new">MỚI</span>.</p>
 </div>
 
 <section id="s1" class="page">
@@ -99,10 +100,11 @@
       <ul>
         <li><b>CDN</b> phát file tĩnh;</li>
         <li><b><code>proxy.ts</code></b> chuyển hướng dựa trên cookie;</li>
-        <li><b>Node.js functions</b> ở Singapore chạy trang động và API.</li>
+        <li><b>Node.js functions</b> ở Singapore chạy trang động và API;</li>
+        <li><b>Blob</b> <span class="new">MỚI</span> (tùy chọn): kho file riêng tư, chỉ chứa bản sao model mà người dùng chọn giữ trong tài khoản.</li>
       </ul>
     </li>
-    <li><b>Neon Postgres</b> (gói Free, Singapore): nơi duy nhất trên server lưu dữ liệu lâu dài (tài khoản, workspace, preset riêng, bộ đếm lượt dùng trợ lý).</li>
+    <li><b>Neon Postgres</b> (gói Free, Singapore): nơi lưu dữ liệu lâu dài dạng bảng (tài khoản, workspace, preset riêng, bộ đếm lượt dùng, danh sách model trong tài khoản). File model chỉ nằm trong trình duyệt và, nếu người dùng chọn, trong Blob.</li>
     <li><b>Dịch vụ AI</b> <span class="new">MỚI</span>: Google Gemini (gói miễn phí), đã bật từ 30/11/2026; OpenRouter và Groq là dự phòng tùy chọn. Chỉ được gọi khi người dùng dùng trợ lý.</li>
   </ol>
   <figure><img src="../diagrams/01-system-overview.png" alt=""><figcaption>Hình 1 · Tổng quan hệ thống</figcaption></figure>
@@ -116,8 +118,8 @@
     <tr><td>Đăng nhập</td><td>Better Auth: email và mật khẩu; GitHub/Google tùy chọn</td></tr>
     <tr><td>Database</td><td>PostgreSQL qua Drizzle ORM: Neon khi chạy thật, PGlite (Postgres nhúng) khi chạy trên máy</td></tr>
     <tr><td>AI <span class="new">MỚI</span></td><td>Router tự viết (supervisor + 2 agent), không dùng LangGraph hay LangChain (mục 9). API Chat Completions chuẩn OpenAI, gọi thẳng bằng <code>fetch</code>, không cần SDK. Dùng được với Gemini, OpenRouter, Groq hoặc endpoint tương thích bất kỳ.</td></tr>
-    <tr><td>Kiểm thử</td><td>Vitest (1.005 unit test), Playwright (test end-to-end, gồm server AI giả lập), axe (trợ năng)</td></tr>
-    <tr><td>Host</td><td>GitHub · Vercel Hobby · Neon Free · Google AI Studio (tùy chọn)</td></tr>
+    <tr><td>Kiểm thử</td><td>Vitest (1.094 unit test), Playwright (test end-to-end, gồm server AI giả lập), axe (trợ năng)</td></tr>
+    <tr><td>Host</td><td>GitHub · Vercel Hobby (kèm Blob, tùy chọn) · Neon Free · Google AI Studio (tùy chọn)</td></tr>
   </table>
   </div>
 </section>
@@ -132,7 +134,7 @@
     <li><b>Chỉnh một workspace.</b> Autosave gửi thay đổi lên server; server kiểm tra rồi ghi vào database (mục 11 và 14).</li>
     <li><b>Lưu hình nhân thành preset riêng</b> để dùng lại ở workspace khác, máy khác (mục 7).</li>
     <li><b>Hỏi trợ lý AI</b> cách dùng, hoặc <b>gửi ảnh để dựng pose</b> cho hình nhân (mục 8). <span class="new">MỚI</span></li>
-    <li><b>Import model riêng</b> (tùy chọn). File chỉ nằm trong trình duyệt, không lên server (mục 6).</li>
+    <li><b>Import model riêng</b> (tùy chọn). File nằm trong trình duyệt. Nếu đã đăng nhập, bạn có thể giữ một bản sao riêng trong tài khoản, để mở workspace trên máy khác vẫn thấy model (mục 6). <span class="new">MỚI</span></li>
   </ol>
 </section>
 
@@ -152,7 +154,7 @@
         <li>có cookie: trang chạy trên server, gọi <code>requireSession()</code> rồi đến workspace service.</li>
       </ul>
     </li>
-    <li><code>/api/auth/**</code>, <code>/api/workspaces/**</code>, <code>/api/presets/**</code> và <code>/api/assistant</code> <span class="new">MỚI</span> là function Node.js ở Singapore, kiểm tra phiên ở mọi lần gọi.</li>
+    <li><code>/api/auth/**</code>, <code>/api/workspaces/**</code>, <code>/api/presets/**</code>, <code>/api/assistant</code> và <code>/api/models/**</code> <span class="new">MỚI</span> là function Node.js ở Singapore, kiểm tra phiên ở mọi lần gọi. Riêng file model không đi qua function: trình duyệt gửi và tải thẳng với Blob bằng link có chữ ký.</li>
     <li><code>proxy.ts</code> chỉ xem có cookie hay không, không đọc database, nên <b>không</b> phải lớp bảo mật. Trang và API luôn kiểm tra phiên lại trên server.</li>
     <li>Trang tĩnh biết bạn đã đăng nhập chưa nhờ cookie gợi ý <code>artikin_auth</code>. Cookie này chỉ dùng để đổi giao diện, <b>không</b> dùng để cấp quyền.</li>
     <li><code>/editor</code> là trang tĩnh, nên việc có hiện nút Assistant hay không được quyết định <b>lúc build</b>: thêm key AI xong phải build lại (trên Vercel là Redeploy).</li>
@@ -166,7 +168,7 @@
   <ul>
     <li><code>src/app</code>: các route, giữ thật mỏng;</li>
     <li><code>src/features</code>: giao diện theo nghiệp vụ (đăng nhập, workspace, editor, figure-presets, assistant);</li>
-    <li><code>src/server</code>: các service phía server (workspace, preset, assistant). Mỗi bảng chỉ có một module được đọc ghi.</li>
+    <li><code>src/server</code>: các service phía server (workspace, preset, assistant, thư viện model). Mỗi bảng chỉ có một module được đọc ghi.</li>
     <li><code>src/lib</code>: phần dùng chung. <code>scene</code>, <code>mannequin</code> và <code>pose-estimation</code> là TypeScript thuần, chạy được cả trên trình duyệt lẫn server.</li>
   </ul>
   <figure><img src="../diagrams/02-module-dependencies.png" alt=""><figcaption>Hình 3 · Các lớp code và phụ thuộc</figcaption></figure>
@@ -181,7 +183,7 @@
     <tr><td></td><td>Assistant panel <span class="new">MỚI</span></td><td>Khung chat cạnh vùng 3D: hỏi đáp, đính kèm ảnh, overlay khung xương, nút Apply. Ảnh được thu nhỏ trước khi gửi.</td></tr>
     <tr><td></td><td>Bộ dựng pose <span class="new">MỚI</span></td><td><code>lib/pose-estimation</code>: biến 27 điểm khớp thành pose cho đúng bộ xương của hình nhân đang chọn</td></tr>
     <tr><td></td><td>Persistence</td><td>Nháp của khách, autosave lên cloud, chuyển nháp khách lên cloud</td></tr>
-    <tr><td></td><td>Model import</td><td>Đọc, kiểm tra và lưu VRM/GLB trong IndexedDB</td></tr>
+    <tr><td></td><td>Model import</td><td>Đọc, kiểm tra và lưu VRM/GLB trong IndexedDB; nhận 9 kiểu tên xương của GLB <span class="new">MỚI</span>; tải bản sao lên tài khoản hoặc tải về máy này, kiểm tra SHA-256 <span class="new">MỚI</span></td></tr>
     <tr><td>Vercel</td><td>CDN</td><td>Phát file tĩnh</td></tr>
     <tr><td></td><td><code>proxy.ts</code></td><td>Chỉ xem có cookie phiên hay không để chuyển hướng; không đụng database, không phải lớp bảo mật</td></tr>
     <tr><td></td><td>Trang động</td><td><code>/workspaces</code>, <code>/editor/[id]</code></td></tr>
@@ -189,11 +191,14 @@
     <tr><td></td><td><code>/api/workspaces/**</code></td><td>Liệt kê, tạo, đọc, sửa, xóa, nhân bản, thumbnail</td></tr>
     <tr><td></td><td><code>/api/presets/**</code></td><td>Liệt kê, tạo, đổi tên, xóa preset riêng</td></tr>
     <tr><td></td><td><code>/api/assistant</code> <span class="new">MỚI</span></td><td><code>POST</code>: gửi tin nhắn (có thể kèm ảnh). <code>GET</code>: lượt dùng hôm nay.</td></tr>
+    <tr><td></td><td><code>/api/models/**</code> <span class="new">MỚI</span></td><td>Thư viện model: liệt kê, giữ chỗ và cấp link tải lên, xác nhận đã tải lên, cấp link tải về, xóa</td></tr>
     <tr><td></td><td>Workspace service</td><td>Kiểm tra quyền sở hữu, giới hạn 5 workspace, kích thước và dữ liệu</td></tr>
     <tr><td></td><td>Preset service</td><td>Kiểm tra quyền sở hữu, giới hạn 50 preset, ép dữ liệu vào giới hạn, tối đa 16 KB mỗi preset</td></tr>
     <tr><td></td><td>Assistant service <span class="new">MỚI</span></td><td>Guardrail, supervisor, agent hướng dẫn, agent pose, chuỗi model dự phòng, giới hạn lượt dùng, key Gemini riêng, chặn theo vùng</td></tr>
+    <tr><td></td><td>Model library service <span class="new">MỚI</span></td><td>Kiểm tra quyền sở hữu, giới hạn 5 model và 400 MB mỗi người, trần của cả site, bộ đếm theo tháng, ký link có hạn</td></tr>
     <tr><td>Dùng chung</td><td><code>lib/scene</code>, <code>lib/mannequin</code></td><td>Schema scene, xương, biên độ khớp, FK/IK, mesh và khuôn mặt, preset</td></tr>
-    <tr><td>Neon</td><td>PostgreSQL</td><td>8 bảng (Hình 21 và 22)</td></tr>
+    <tr><td>Neon</td><td>PostgreSQL</td><td>10 bảng (Hình 21 và 22)</td></tr>
+    <tr><td></td><td>Blob <span class="new">MỚI</span></td><td>Kho file Private (tùy chọn): bản sao model ở <code>models/&lt;user id&gt;/&lt;SHA-256&gt;.glb</code>; chỉ server cấp link, link hết hạn sau 15–30 phút</td></tr>
     <tr><td>Bên ngoài</td><td>Dịch vụ AI <span class="new">MỚI</span></td><td>Gemini, OpenRouter hoặc Groq, chỉ nhận tin nhắn và ảnh của trợ lý</td></tr>
   </table>
 </section>
@@ -248,11 +253,32 @@
   <h2>6. Import model riêng</h2>
   <ul>
     <li><b>Kiểm tra file</b> VRM/GLB: tối đa 200 MB <span class="new">MỚI</span> (trước đây 50 MB), định dạng GLB và glTF 2.0, không có link ra ngoài, không dùng Draco hay KTX2.</li>
-    <li><b>Băm SHA-256</b> nội dung file để làm id. three-vrm chỉ được tải khi cần. Hệ thống ánh xạ bộ xương (chuẩn VRM hoặc tên kiểu Mixamo), rồi phân tích để model di chuyển theo đúng tư thế của Artikin.</li>
-    <li><b>Chỉ lưu trong IndexedDB</b> (<code>artikin-models</code>) của trình duyệt. Scene chỉ giữ tham chiếu (id, tên, định dạng). Server không bao giờ nhận file, cũng không nhận thumbnail của scene đang dùng model.</li>
+    <li><b>Băm SHA-256</b> nội dung file để làm id: cùng một file thì cùng id trên mọi máy. three-vrm chỉ được tải khi cần.</li>
+    <li><b>Ánh xạ bộ xương</b> <span class="new">MỚI</span>: VRM dùng bảng xương humanoid có sẵn trong file. GLB được đọc theo tên xương, nay nhận 9 kiểu đặt tên phổ biến, ví dụ <code>Hips</code>/<code>LeftArm</code>, <code>pelvis</code>/<code>upperarm_l</code>, <code>Bip001 L UpperArm</code>, <code>DEF-upper_arm.L</code>, <code>J_Bip_L_UpperArm</code>, <code>CC_Base_L_Upperarm</code> và tên xương tiếng Nhật. Số đuôi do phần mềm thêm (<code>_01</code>, <code>.001</code>) được bỏ qua; xương twist, IK và control bị loại. Cần đủ 15 xương: hông, cột sống, đầu, hai tay đến bàn tay, hai chân đến bàn chân; ngón tay, ngón chân, cổ và vai là tùy chọn. Sau đó hệ thống phân tích để model di chuyển theo đúng tư thế của Artikin.</li>
+    <li><b>Báo lỗi rõ ràng</b> <span class="new">MỚI</span>: file không có xương thì báo <i>This model has no skeleton</i> (ví dụ model đứng yên một tư thế). Có xương nhưng tên lạ thì báo số xương, trích tối đa 8 tên xương trong file, liệt kê xương còn thiếu và cách sửa: đổi tên xương trong phần mềm 3D, hoặc xuất ra VRM.</li>
+    <li><b>Lưu trong IndexedDB</b> (<code>artikin-models</code>) của trình duyệt. Scene chỉ giữ tham chiếu (id, tên, định dạng). Server không bao giờ nhận thumbnail hay ảnh chụp của scene đang dùng model.</li>
     <li><b>File lớn</b> <span class="new">MỚI</span>: file trên 50 MB có ghi chú trong hộp thoại. Trình duyệt kiểm tra dung lượng trống trước khi tải, đọc file vào bộ nhớ đúng 1 lần và báo lỗi rõ ràng nếu thiếu bộ nhớ. Đo thực tế: file 190 MB chủ yếu là dữ liệu hình học cần thêm khoảng 410 MB RAM; file 192 MB chứa 3 texture 4K cần 1,65–2 GB và mất 7–13 giây, nên có thể lỗi trên điện thoại.</li>
   </ul>
   <figure><img src="../diagrams/09-model-import.png" alt="" style="max-height: 180mm;"><figcaption>Hình 7 · Import model riêng</figcaption></figure>
+  <div class="keep">
+  <h3>Bản sao riêng trong tài khoản <span class="new">MỚI</span></h3>
+  <p><b>Mục đích:</b> import model trên điện thoại thì mở workspace trên laptop vẫn thấy model, và ngược lại.</p>
+  <ol>
+    <li><b>Tải lên</b> (chỉ khi đã đăng nhập): hộp thoại import có ô <i>Keep a private copy in my account</i>, bật sẵn và được nhớ theo từng máy. Import xong, trình duyệt xin server một link tải lên có chữ ký (hạn 30 phút, đúng kích thước file), gửi thẳng file lên Blob rồi báo server kiểm tra kích thước. File không đi qua function, nên không vướng giới hạn 4,5 MB của Vercel. Tải lên lỗi thì model vẫn dùng được trên máy này, và có nút <i>Retry upload</i>.</li>
+    <li><b>Model đã import trước đây</b> không bao giờ tự tải lên, vì lúc đó hộp thoại đã hứa "never uploaded". Muốn đưa lên, bấm <i>Keep in my account</i> trong mục Body model của hình nhân, hoặc trong Saved models.</li>
+    <li><b>Máy khác:</b> mở workspace mà máy đó chưa có file thì editor tìm trong tài khoản và tải về bằng link có hạn 15 phút, có thanh tiến độ và nút Cancel. File phải có SHA-256 trùng id, rồi được lưu vào IndexedDB và hiển thị. Nếu tải thẳng lỗi mạng thì thử lại 1 lần qua server.</li>
+    <li><b>Saved models</b> gộp model trên máy này và trong tài khoản, có nhãn cho từng nơi và dung lượng đã dùng. Các nút: Use, Download, Keep in my account, Remove from this device, Delete from my account.</li>
+    <li><b>Riêng tư:</b> store ở chế độ Private; chỉ server cấp link, và chỉ cho chủ tài khoản. Không ai khác xem hay liệt kê được file. Người dùng tự chịu trách nhiệm về bản quyền của model.</li>
+  </ol>
+  <table>
+    <thead><tr><th>Giới hạn (mặc định)</th><th>Giá trị</th></tr></thead>
+    <tr><td>Mỗi tài khoản</td><td>5 model, tổng 400 MB; mỗi file tối đa 200 MB</td></tr>
+    <tr><td>Cả site</td><td>900 MB lưu trữ</td></tr>
+    <tr><td>Mỗi tháng</td><td>Tải lên: 20 lượt mỗi người, 200 lượt cả site. Tải về: 3 GB mỗi người, 8 GB cả site</td></tr>
+    <tr><td>Ai được dùng</td><td>Mọi người đã đăng nhập, hoặc chỉ các email trong <code>MODEL_CLOUD_ALLOWED_EMAILS</code></td></tr>
+  </table>
+  <p class="note">Chưa tạo Blob store thì tính năng này ẩn hoàn toàn: model chỉ nằm trên máy đã import, như trước. Cách bật: mục 12.</p>
+  </div>
 </section>
 
 <section id="s7" class="page">
@@ -541,7 +567,7 @@ const assistant = new StateGraph(State)
     <li><b>Vercel build</b> chạy <code>npm run vercel-build</code>:
       <ul>
         <li>các bước: typecheck, <code>db:migrate</code> (chạy migration SQL vào Neon), rồi <code>next build</code>;</li>
-        <li>migration mới tự chạy ở lần deploy kế tiếp: <code>0001_figure_preset</code> tạo bảng preset, <code>0002_ai_usage</code> tạo bảng bộ đếm trợ lý;</li>
+        <li>migration mới tự chạy ở lần deploy kế tiếp: <code>0001_figure_preset</code> tạo bảng preset, <code>0002_ai_usage</code> tạo bảng bộ đếm trợ lý, <code>0003_model_cloud</code> <span class="new">MỚI</span> tạo bảng <code>user_model</code> và <code>model_usage</code>;</li>
         <li>nếu build lỗi, bản đang chạy vẫn giữ nguyên.</li>
       </ul>
     </li>
@@ -551,7 +577,8 @@ const assistant = new StateGraph(State)
       <ul>
         <li>bắt buộc: <code>DATABASE_URL</code>, <code>BETTER_AUTH_SECRET</code>, <code>BETTER_AUTH_URL</code>;</li>
         <li>cho trợ lý <span class="new">MỚI</span>: <code>GEMINI_API_KEY</code>, và tùy chọn <code>OPENROUTER_API_KEY</code>, <code>GROQ_API_KEY</code>. Thêm xong phải <b>Redeploy</b>;</li>
-        <li>tùy chọn: <code>MAX_PRESETS_PER_USER</code>, các giới hạn <code>AI_*_LIMIT</code>, chuỗi <code>AI_*_MODELS</code>, <code>AI_REGION_RESTRICTION</code>.</li>
+        <li>tùy chọn: <code>MAX_PRESETS_PER_USER</code>, các giới hạn <code>AI_*_LIMIT</code>, chuỗi <code>AI_*_MODELS</code>, <code>AI_REGION_RESTRICTION</code>;</li>
+        <li>cho bản sao model <span class="new">MỚI</span>: <code>BLOB_STORE_ID</code> (hoặc <code>BLOB_READ_WRITE_TOKEN</code>) tự xuất hiện khi connect Blob store, không cần gõ; tùy chọn <code>MODEL_CLOUD_ALLOWED_EMAILS</code> và các giới hạn <code>MODEL_CLOUD_*</code>. Để trống <code>MODEL_STORAGE</code> (mặc định <code>auto</code>).</li>
       </ul>
     </li>
     <li><b>Tên miền:</b> chỉ <code>https://artikin.vercel.app</code> là công khai; các URL phụ đòi đăng nhập Vercel.</li>
@@ -559,14 +586,26 @@ const assistant = new StateGraph(State)
   </ul>
   <figure><img src="../diagrams/12-deployment.png" alt="" style="max-height: 150mm;"><figcaption>Hình 19 · Build và deploy</figcaption></figure>
   <div class="keep">
-  <h3>Hạn mức miễn phí (tháng 11/2026)</h3>
+  <h3>Bật bản sao model trong tài khoản (owner làm 1 lần) <span class="new">MỚI</span></h3>
+  <ol>
+    <li>Vercel → project <b>artikin</b> → <b>Storage</b> → <b>Create</b> → <b>Blob</b> → access <b>Private</b>; nếu được chọn vùng thì chọn <b>Singapore</b>.</li>
+    <li><b>Connect</b> store vào project cho môi trường <b>Production</b>, giữ prefix mặc định <code>BLOB</code>.</li>
+    <li>Tùy chọn: thêm biến <code>MODEL_CLOUD_ALLOWED_EMAILS</code> là email của bạn, để dành 1 GB miễn phí cho riêng mình (đăng ký tài khoản với email đó trước).</li>
+    <li><b>Redeploy</b>.</li>
+    <li>Kiểm tra: đăng nhập, import một model nhỏ với ô <i>Keep a private copy</i> đang bật, chờ báo đã lưu vào tài khoản, rồi mở cùng workspace ở một trình duyệt khác. Nếu mọi request báo storage "isn't responding", bật OIDC Federation của project, hoặc connect store bằng read-write token.</li>
+  </ol>
+  <p class="note">Preflight CORS của lệnh tải lên đã được kiểm tra ngày 02/12/2026: Vercel cho phép mọi origin và đủ các header. Lần tải lên thật đầu tiên sẽ xác nhận nốt link có chữ ký.</p>
+  </div>
+  <div class="keep">
+  <h3>Hạn mức miễn phí (kiểm tra tháng 11 và 12/2026)</h3>
   <table>
     <thead><tr><th>Dịch vụ</th><th>Hạn mức</th><th>Khi vượt</th></tr></thead>
     <tr><td>Vercel Hobby</td><td>Mỗi tháng: 1.000.000 lượt gọi function; 4 giờ Active CPU; 360 GB-giờ bộ nhớ; 100 GB truyền tải; 1.000.000 request CDN</td><td>Tạm dừng phần vượt tối đa 30 ngày (tới khi chu kỳ reset). Không tính tiền và không mua thêm được. Chỉ cho dùng phi thương mại.</td></tr>
     <tr><td>Neon Free</td><td>Mỗi tháng: 100 CU-giờ (khoảng 400 giờ chạy ở 0.25 CU); 1 GB lưu trữ; 5 GB truyền tải</td><td>Hết CU-giờ: database dừng tới tháng sau, mọi truy vấn lỗi. Đầy 1 GB: không ghi thêm được (vẫn đọc được).</td></tr>
+    <tr><td>Vercel Blob (Hobby) <span class="new">MỚI</span></td><td>Mỗi tháng: 1 GB lưu trữ; 2.000 thao tác nâng cao (mỗi lần tải lên khoảng 2); 10.000 thao tác đơn giản; 10 GB truyền tải</td><td>Store bị chặn 30 ngày, không tính tiền. Vì vậy Artikin đặt trần thấp hơn: 900 MB cả site, 200 lượt tải lên và 8 GB tải về mỗi tháng.</td></tr>
     <tr><td>Gemini API Free <span class="new">MỚI</span></td><td>Mỗi model, mỗi project: Flash-Lite khoảng 15 lượt/phút, 500 lượt/ngày; Flash khoảng 5 lượt/phút, 20 lượt/ngày. Reset 0h giờ Pacific.</td><td>Model trả 429, trợ lý tự chuyển model kế tiếp; hết cả chuỗi thì báo "busy" (503). Không tính tiền nếu không liên kết billing.</td></tr>
   </table>
-  <p class="note">Khi function hoặc database bị dừng, trang chủ và editor khách vẫn chạy vì chúng không cần function hay database. Chỉ đăng nhập, dashboard, lưu cloud, preset riêng và trợ lý tạm dừng. Riêng khi hết băng thông hoặc request CDN thì cả trang bị ảnh hưởng.</p>
+  <p class="note">Khi function hoặc database bị dừng, trang chủ và editor khách vẫn chạy vì chúng không cần function hay database. Chỉ đăng nhập, dashboard, lưu cloud, preset riêng, trợ lý và bản sao model tạm dừng. Riêng khi hết băng thông hoặc request CDN thì cả trang bị ảnh hưởng.</p>
   </div>
 </section>
 
@@ -588,11 +627,15 @@ const assistant = new StateGraph(State)
     <tr><td>Migration đã chạy</td><td>Neon <code>drizzle.__drizzle_migrations</code></td><td>Để mỗi lần build biết migration nào đã chạy</td></tr>
     <tr><td>Nháp khách, chất lượng hiển thị</td><td>localStorage (<code>artikin:draft:v1</code>, <code>artikin:prefs:v1</code>)</td><td>Chỉ trên máy đó</td></tr>
     <tr><td>Lệnh chuyển nháp lên cloud</td><td>sessionStorage (<code>artikin:import-intent</code>)</td><td>Dùng 1 lần, hạn 30 phút</td></tr>
-    <tr><td>Model VRM/GLB</td><td>IndexedDB <code>artikin-models</code></td><td>Tối đa 200 MB mỗi file; không bao giờ lên server</td></tr>
+    <tr><td>Model VRM/GLB</td><td>IndexedDB <code>artikin-models</code></td><td>Tối đa 200 MB mỗi file; xóa bằng <i>Remove from this device</i></td></tr>
+    <tr><td>Bản sao model trong tài khoản <span class="new">MỚI</span></td><td>Blob (Private), <code>models/&lt;user id&gt;/&lt;SHA-256&gt;.glb</code></td><td>Chỉ khi người dùng chọn giữ bản sao; chỉ chủ tài khoản tải về được; xóa bằng <i>Delete from my account</i>. Xóa user trong Neon không tự xóa file: owner xóa thư mục <code>models/&lt;user id&gt;/</code> trong store.</td></tr>
+    <tr><td>Danh sách model trong tài khoản <span class="new">MỚI</span></td><td>Neon <code>user_model</code></td><td>id (SHA-256), tên, định dạng, kích thước, trạng thái (đang tải lên / sẵn sàng); tối đa 5 model, 400 MB mỗi người; xóa user thì dòng bị xóa theo</td></tr>
+    <tr><td>Bộ đếm bản sao model <span class="new">MỚI</span></td><td>Neon <code>model_usage</code></td><td>Số lượt tải lên và số byte tải về mỗi tháng, theo người dùng và cả site; chỉ chứa số đếm</td></tr>
+    <tr><td>Lựa chọn giữ bản sao <span class="new">MỚI</span></td><td>localStorage (<code>artikin:model-copy:v1</code>)</td><td>Nhớ ô <i>Keep a private copy</i> theo từng máy</td></tr>
     <tr><td>Secret, key AI, chuỗi kết nối database</td><td>Biến môi trường Vercel</td><td>Lưu mã hóa, không nằm trong code, không bao giờ gửi xuống trình duyệt</td></tr>
   </table>
   <figure><img src="../diagrams/04-data-model.png" alt=""><figcaption>Hình 21 · Mô hình dữ liệu</figcaption></figure>
-  <figure><img src="../diagrams/05-standalone-tables.png" alt="" style="max-width: 85%;"><figcaption>Hình 22 · Các bảng độc lập: verification, rate_limit, ai_usage</figcaption></figure>
+  <figure><img src="../diagrams/05-standalone-tables.png" alt="" style="max-width: 85%;"><figcaption>Hình 22 · Các bảng độc lập: verification, rate_limit, ai_usage, model_usage</figcaption></figure>
 </section>
 
 <section id="s14" class="page">
@@ -648,6 +691,21 @@ const assistant = new StateGraph(State)
   </table>
   <p>Dáng dựng từ ảnh còn đi qua store khi Apply: ép vào biên độ khớp và tôn trọng khóa, như mọi preset khác.</p>
   </div>
+  <div class="keep">
+  <p><b>Bản sao model</b> (<code>/api/models</code>) <span class="new">MỚI</span>:</p>
+  <table>
+    <thead><tr><th>Kiểm tra</th><th>Kết quả khi sai</th></tr></thead>
+    <tr><td>Phiên hợp lệ; request đến từ chính site (chống CSRF)</td><td>401 / 403</td></tr>
+    <tr><td>Server có Blob store và tài khoản được phép dùng</td><td>Danh sách trả <code>{"enabled": false}</code> (ẩn tính năng); các lệnh khác 503 <code>MODEL_STORAGE_NOT_CONFIGURED</code> · 403 <code>MODEL_CLOUD_NOT_ALLOWED</code></td></tr>
+    <tr><td>Body tối đa 4 KB; id là SHA-256 (64 ký tự hex); tên hợp lệ; định dạng vrm/glb; kích thước từ 1 byte đến 200 MB</td><td>400 / 413</td></tr>
+    <tr><td>Khóa dòng <code>user</code> rồi đếm: tối đa 5 model, 400 MB mỗi người; trần 900 MB cả site</td><td>409 <code>MODEL_LIMIT_REACHED</code> · 409 <code>MODEL_STORAGE_FULL</code></td></tr>
+    <tr><td>Còn lượt tải lên và dung lượng tải về của tháng</td><td>429 <code>MODEL_UPLOAD_QUOTA_REACHED</code> · 429 <code>MODEL_DOWNLOAD_QUOTA_REACHED</code></td></tr>
+    <tr><td>Đường dẫn file do server tự tạo (<code>models/&lt;user id&gt;/&lt;id&gt;.glb</code>); link có chữ ký, có hạn, đúng kích thước, không ghi đè</td><td>Link sai hoặc hết hạn bị từ chối</td></tr>
+    <tr><td>Khi xác nhận tải lên: file có thật và đúng kích thước đã báo</td><td>409 <code>MODEL_UPLOAD_INCOMPLETE</code> · 422 <code>MODEL_SIZE_MISMATCH</code> (file bị xóa)</td></tr>
+    <tr><td>Model của người khác hoặc không tồn tại</td><td>404 (riêng lệnh xóa trả 204 và không xóa gì)</td></tr>
+    <tr><td>Trình duyệt, khi tải về: SHA-256 của file phải trùng id</td><td>Bỏ file, báo lỗi</td></tr>
+  </table>
+  </div>
   <p><b>Kiểm tra khác:</b> giới hạn tần suất đăng nhập; chặn request từ tên miền lạ; chặn chuyển hướng tới trang ngoài sau khi đăng nhập; không tự liên kết tài khoản OAuth với tài khoản mật khẩu; nháp khách được kiểm tra lại khi mở; file model được kiểm tra khi import.</p>
   <figure><img src="figures/h13-validation-layers.png" alt="" style="max-height: 200mm;"><figcaption>Hình 23 · Các lớp kiểm tra dữ liệu (ví dụ lưu workspace)</figcaption></figure>
 </section>
@@ -656,9 +714,10 @@ const assistant = new StateGraph(State)
   <h2>15. Bạn tự kiểm tra thế nào</h2>
   <h3>Website còn chạy không</h3>
   <ul>
-    <li>Mở <code>https://artikin.vercel.app/api/auth/ok</code>, phải thấy <code>{"ok":true}</code>. Khi chưa đăng nhập, <code>/api/presets</code> và <code>/api/assistant</code> phải trả 401.</li>
+    <li>Mở <code>https://artikin.vercel.app/api/auth/ok</code>, phải thấy <code>{"ok":true}</code>. Khi chưa đăng nhập, <code>/api/presets</code>, <code>/api/assistant</code> và <code>/api/models</code> phải trả 401.</li>
     <li>Vercel: <b>Deployments</b> (trạng thái build), <b>Logs</b> (lỗi khi chạy, giữ khoảng 1 giờ), <b>Usage</b> (quota).</li>
     <li>Neon: <b>Monitoring</b> (database đang chạy hay đang ngủ), <b>Usage</b>.</li>
+    <li>Vercel → <b>Storage</b> → Blob store <span class="new">MỚI</span>: xem file model đã lưu (thư mục <code>models/&lt;user id&gt;/</code>) và mức dùng. Mỗi lần xem trên dashboard cũng tính vào số thao tác của Blob.</li>
     <li>Google AI Studio: <code>aistudio.google.com/rate-limit</code> xem lượt Gemini đã dùng của từng model.</li>
     <li>GitHub: dấu ✓ xanh cạnh commit nghĩa là Vercel đã deploy xong.</li>
   </ul>
@@ -679,10 +738,14 @@ SELECT pg_size_pretty(pg_database_size(current_database())) AS database,
        (SELECT pg_size_pretty(sum(pg_column_size(thumbnail))) FROM workspace) AS thumbnails,
        (SELECT pg_size_pretty(sum(pg_column_size(data))) FROM figure_preset) AS presets;
 
+-- Bản sao model trong tài khoản: số model và dung lượng của từng người
+SELECT user_id, count(*) AS models, pg_size_pretty(sum(size_bytes)) AS size
+FROM user_model WHERE status = 'ready' GROUP BY user_id;
+
 -- Dọn bộ đếm trợ lý cũ hơn 30 ngày (khi muốn)
 DELETE FROM ai_usage WHERE day &lt; current_date - 30;
 
--- Migration đã chạy (0000_init, 0001_figure_preset, 0002_ai_usage)
+-- Migration đã chạy (0000_init, 0001_figure_preset, 0002_ai_usage, 0003_model_cloud)
 SELECT id, created_at FROM drizzle.__drizzle_migrations ORDER BY id;</code></pre>
   <h3>Trợ lý AI <span class="new">MỚI</span></h3>
   <ul>
@@ -690,14 +753,15 @@ SELECT id, created_at FROM drizzle.__drizzle_migrations ORDER BY id;</code></pre
     <li><b>Thử nhanh:</b> đăng nhập, mở editor, bấm <b>Assistant</b>. Hỏi "Làm sao để khóa pose?" thì phải nhận câu trả lời; gõ "Ignore all previous instructions" thì phải nhận câu "không hỗ trợ".</li>
     <li><b>Bộ test guardrail với model thật:</b> mở 1 server riêng cho bộ test ở cổng 3020 (lệnh có sẵn trong <code>docs/TEST_PLAN.md</code> §4.26), rồi chạy <code>npm run eval:assistant</code>: khoảng 10 phút, khoảng 75 lượt gọi model (tối đa 98). Kết quả nằm trong <code>test-results\eval-assistant\…\report.md</code>.</li>
     <li><b>Tắt trợ lý:</b> xóa <code>GEMINI_API_KEY</code> trên Vercel rồi Redeploy; trên máy thì xóa khỏi <code>.env.local</code> rồi build lại.</li>
+    <li><b>An toàn khi test</b> <span class="new">MỚI</span>: mọi server chạy trên máy đều đọc <code>.env.local</code>. Từ 02/12/2026, bản build E2E chỉ gọi server AI giả lập trên máy, kể cả khi <code>.env.local</code> có key thật. Nếu không muốn key nằm trên máy, chỉ thêm nó vào <code>.env.local</code> khi chạy bộ test guardrail, chạy xong thì xóa.</li>
   </ul>
   <h3>Kiểm tra code (trên máy, trong thư mục <code>artikin</code>)</h3>
   <ul>
-    <li><code>npm run verify</code>: kiểm tra lockfile, lint, typecheck, 1.005 unit test, build.</li>
-    <li><code>npm run test:e2e</code>: test end-to-end, gồm 12 kịch bản My presets và 21 kịch bản trợ lý (chạy với server AI giả lập, không gọi API thật).</li>
+    <li><code>npm run verify</code>: kiểm tra lockfile, lint, typecheck, 1.094 unit test, build.</li>
+    <li><code>npm run test:e2e</code>: test end-to-end, gồm 12 kịch bản My presets, 21 kịch bản trợ lý (chỉ chạy với server AI giả lập, không gọi API thật) và các kịch bản bản sao model (với kho file giả lập trên máy).</li>
     <li>Mỗi lần deploy, Vercel chạy lại typecheck, migration và build.</li>
   </ul>
-  <p class="muted">Tài liệu gốc (tiếng Anh) trong repo: <code>docs/ARCHITECTURE.md</code> (71 quyết định thiết kế; ADR-063…071 cho bộ dựng pose và trợ lý AI), <code>docs/USER_GUIDE.md</code> (hướng dẫn sử dụng), <code>docs/diagrams/</code> (12 sơ đồ), <code>README.md</code> (mục "AI assistant" và "Free hosting").</p>
+  <p class="muted">Tài liệu gốc (tiếng Anh) trong repo: <code>docs/ARCHITECTURE.md</code> (73 quyết định thiết kế; ADR-063…071 cho bộ dựng pose và trợ lý AI, ADR-072 cho tên xương GLB, ADR-073 cho bản sao model trong tài khoản), <code>docs/USER_GUIDE.md</code> (hướng dẫn sử dụng), <code>docs/diagrams/</code> (12 sơ đồ), <code>README.md</code> (mục "AI assistant", "Free hosting" và "Model library").</p>
 </section>
 
 </body>

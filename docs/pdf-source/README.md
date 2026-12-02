@@ -1,6 +1,6 @@
 # PDF sources: `docs/Artikin-Kien-truc.pdf`
 
-`docs/Artikin-Kien-truc.pdf` is the owner's architecture explainer in Vietnamese (36 pages, 23 figures). It covers the components, the request flow, the 3D editor, the AI assistant and its guardrails, hosting, where data lives and how it is checked. The owner asked for it in Vietnamese; everything else in the project stays English. The owner's standing request is to update the PDF whenever the architecture changes.
+`docs/Artikin-Kien-truc.pdf` is the owner's architecture explainer in Vietnamese (41 pages, 23 figures). It covers the components, the request flow, the 3D editor, imported models and their private copies in the account, the AI assistant and its guardrails, hosting, where data lives and how it is checked. The owner asked for it in Vietnamese; everything else in the project stays English. The owner's standing request is to update the PDF whenever the architecture changes.
 
 ## Layout
 
