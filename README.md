@@ -264,8 +264,11 @@ be checked yet; look for the bold terms (or type them into the dashboard's *Find
    **`BLOB_STORE_ID`** (Vercel's OIDC gives the functions access) or **`BLOB_READ_WRITE_TOKEN`** —
    either works; never copy them into `.env.local`.
 3. **Optional allowlist:** set `MODEL_CLOUD_ALLOWED_EMAILS` to the emails that may use it (comma-
-   separated, e.g. only your own). Register those accounts first — emails aren't verified. Other
-   limits: the `MODEL_CLOUD_*` variables in [ARCHITECTURE §16.1](docs/ARCHITECTURE.md).
+   separated, e.g. only your own). List **only emails of accounts that already exist**: sign-up
+   doesn't verify emails, but an email belongs to one account and can't be changed in Artikin, so an
+   existing account's address can't be claimed by someone else — an address nobody has registered
+   yet could be. Other limits: the `MODEL_CLOUD_*` variables in
+   [ARCHITECTURE §16.1](docs/ARCHITECTURE.md).
 4. **Redeploy.**
 5. **Live check — the first real upload:** the browser uploads directly to the store. The CORS
    preflight for that cross-origin `PUT` was verified on 2026-12-02 (the Blob API allows any origin,
@@ -281,7 +284,7 @@ be checked yet; look for the bold terms (or type them into the dashboard's *Find
 
 | Limit (environment variable) | Default | When it is reached |
 |---|---|---|
-| Models per account (`MODEL_CLOUD_USER_MODEL_LIMIT`) | 5 | The editor asks to delete one in *Saved models*; the new model still works on its device |
+| Models per account (`MODEL_CLOUD_USER_MODEL_LIMIT`) | 5 | The editor asks to delete one in *Saved models*; the new model still works on its device. A model deleted within about an hour of its upload still counts until its upload link has expired (the message says for how long) |
 | Storage per account (`MODEL_CLOUD_USER_STORAGE_MB`) / per file | 400 MB / 200 MB | Same |
 | Storage for the whole site (`MODEL_CLOUD_SITE_STORAGE_MB`) | 900 MB | "Artikin's model storage is full right now": models stay on their devices |
 | Uploads per account / for the site per UTC month (`…_MONTHLY_UPLOAD_LIMIT`) | 20 / 200 | No more copies until the 1st of next month (the message names the date) |
@@ -291,10 +294,12 @@ be checked yet; look for the bold terms (or type them into the dashboard's *Find
 storage, 2,000 advanced operations (an upload costs about two) and 10 GB of data transfer a month** —
 because past those Vercel **blocks the store for 30 days**: no uploads or downloads (local imports keep
 working). Watch it under **Usage** → Blob, and browse the files in the store (`models/<user id>/`).
-A model downloaded with a link can be fetched again until the link expires (15 minutes), so the
-allowlist is the way to keep the library to people you trust. **On request**, remove a person's
-files: they can delete them in *Saved models*; for a deleted account, delete the `user` row in Neon
-(their rows go with it) and the folder `models/<user id>/` in the store.
+A download link can be fetched again until it expires (2 minutes), so the allowlist is the way to
+keep the library to people you trust. An upload link can't be taken back either: a model deleted
+while its upload link still works keeps counting until the link has expired plus 30 minutes, and a
+file stored through it meanwhile is removed then. **On request**, remove a person's files: they can
+delete them in *Saved models*; for a deleted account, delete the `user` row in Neon (their rows go
+with it) and the folder `models/<user id>/` in the store.
 
 ### Free-plan limits (November 2026)
 

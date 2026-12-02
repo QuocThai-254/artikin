@@ -741,10 +741,12 @@ Shortcuts are disabled while typing in inputs.
 - Model library (ADR-073, optional): a model file the user chooses to keep in their account is stored
   in a **private** Vercel Blob store under `models/<user id>/<SHA-256>.glb`, with its file name,
   format, size and dates in `user_model`, plus monthly counters (`model_usage`: uploads and
-  downloaded bytes). Only that account can download it, through links that expire after 15 minutes;
-  files are never shared, listed or shown to anyone else, and no picture of a model is stored. Users
-  delete their copies in *Saved models*; the owner removes files on request. Deleting an account must
-  also delete its folder `models/<user id>/` (the rows go with the account).
+  downloaded bytes). Only that account can download it, through links that expire after two minutes
+  (a one-time fallback link after 15); files are never shared, listed or shown to anyone else, and no
+  picture of a model is stored. Users delete their copies in *Saved models* (the file goes at once;
+  a file still sent through that model's unexpired upload link is removed within about an hour); the
+  owner removes files on request. Deleting an account must also delete its folder
+  `models/<user id>/` (the rows go with the account).
 - No advertising or third-party tracking cookies in v1; only the essential session cookie.
 - AI assistant (F16, optional): a message, up to 6 earlier turns, the selected figure's name and lock
   state and an attached photo — downscaled to ≤ 1,280 px and re-encoded as JPEG in the browser, which

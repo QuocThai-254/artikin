@@ -609,7 +609,8 @@ why your account can't keep the file.
   starts it again.
 - **Saved models** shows how much of your account you use, for example "2 of 5 models · 120 MB of
   400 MB". **Delete from my account** removes the copy after you confirm; your other devices then
-  show the mannequin unless they have the file.
+  show the mannequin unless they have the file. A model deleted within about an hour of being saved
+  still counts toward these limits for a while; the message tells you how long.
 
 Artikin never uploads a picture of your model, so workspace thumbnails aren't updated while a scene
 shows one.

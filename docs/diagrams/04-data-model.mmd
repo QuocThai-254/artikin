@@ -39,8 +39,9 @@ erDiagram
     text format "vrm or glb"
     bigint size_bytes
     text storage_key "models/user/id.glb"
-    text status "pending or ready"
+    text status "pending, ready or deleted"
     timestamptz upload_expires_at
+    integer complete_checks
     text download_ticket "single use"
     timestamptz created_at
     timestamptz updated_at
