@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { MAX_THUMBNAIL_BYTES, WORKSPACE_NAME_MAX_LENGTH } from "@/lib/config";
+import { MODEL_CLOUD_ERROR_CODES } from "@/lib/model-cloud/contract";
 import type { SceneDocument, SceneDocumentInput } from "@/lib/scene";
 
 /**
@@ -88,12 +89,15 @@ export const API_ERROR_CODES = [
   "AI_TIMEOUT",
   "AI_USER_KEY_INVALID",
   "AI_KEY_CHECK_LIMIT",
+  /** A side-effecting request that comes from another site, or a bad storage signature. */
+  "FORBIDDEN",
+  ...MODEL_CLOUD_ERROR_CODES,
   "INTERNAL",
 ] as const;
 
 export type ApiErrorCode = (typeof API_ERROR_CODES)[number];
 
-/** Error response body of every workspace and preset endpoint. */
+/** Error response body of every endpoint of the app's JSON API. */
 export interface ApiErrorBody {
   error: {
     code: ApiErrorCode;
