@@ -46,6 +46,7 @@ export function handleEditorKey(store: EditorStore, e: KeyboardEvent, onSave?: (
   if (mod && lower === "d") {
     const sel = s.selection;
     if (sel.kind === "bone" || sel.kind === "mannequin") s.duplicateMannequin(sel.mannequinId);
+    else if (sel.kind === "prop") s.duplicateProp(sel.propId);
     return true;
   }
   if (mod || e.altKey) return false;
@@ -61,6 +62,7 @@ export function handleEditorKey(store: EditorStore, e: KeyboardEvent, onSave?: (
       const sel = s.selection;
       if (sel.kind === "bone" || sel.kind === "mannequin") s.removeMannequin(sel.mannequinId);
       else if (sel.kind === "light") s.removeLight(sel.lightId);
+      else if (sel.kind === "prop") s.removeProp(sel.propId);
       else return false;
       return true;
     }

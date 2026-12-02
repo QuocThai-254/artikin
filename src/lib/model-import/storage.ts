@@ -21,6 +21,11 @@ export interface StoredModelMeta {
   size: number;
   /** ISO date-time of the (last) import. */
   importedAt: string;
+  /**
+   * "static": imported as a static model (ADR-074), e.g. because it has no humanoid skeleton.
+   * Absent: a figure model. Optional, so records stored before it was added stay valid.
+   */
+  usage?: "static";
 }
 
 export interface ModelLibrary {

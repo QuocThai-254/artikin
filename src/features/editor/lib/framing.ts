@@ -325,6 +325,8 @@ export function framingSets(
       }
       return [{ points: corners, limits: uniformLimits(FIGURE_FRAME_LIMIT) }];
     }
+    // Static models (ADR-074) aren't framed in v1.
+    if (selection.kind === "prop") return [];
     const m = scene.mannequins.find((x) => x.id === selection.mannequinId);
     if (!m) return [];
     if (selection.kind === "bone") return [{ points: jointVertices(m, selection.bone), limits: uniformLimits(JOINT_FRAME_LIMIT) }];

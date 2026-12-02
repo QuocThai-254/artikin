@@ -28,11 +28,12 @@ export type CaptureFn = (options: CaptureOptions) => Promise<Blob>;
 
 /**
  * Imported models stay on the device, and so does anything rendered from them (ADR-052, §9.11): no
- * thumbnail is made or uploaded while any figure references one — also when this device lacks the
- * file. The server keeps its last (mannequin-only) thumbnail.
+ * thumbnail is made or uploaded while any figure references one, or while the scene has a static
+ * model (ADR-074), also when this device lacks the file. The server keeps its last thumbnail made
+ * without them.
  */
-export function thumbnailsAllowed(scene: Pick<SceneDocument, "mannequins">): boolean {
-  return !scene.mannequins.some((figure) => figure.model != null);
+export function thumbnailsAllowed(scene: Pick<SceneDocument, "mannequins" | "props">): boolean {
+  return !scene.mannequins.some((figure) => figure.model != null) && scene.props.length === 0;
 }
 
 export function blobToDataUrl(blob: Blob): Promise<string> {

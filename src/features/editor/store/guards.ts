@@ -4,7 +4,7 @@
  * every mutating action (last line of defense).
  */
 
-import type { SceneDocument, SceneLight, SceneMannequin } from "@/lib/scene";
+import type { SceneDocument, SceneLight, SceneMannequin, SceneProp } from "@/lib/scene";
 
 export type SceneContent = Omit<SceneDocument, "camera">;
 
@@ -15,6 +15,16 @@ export function canEditPose(scene: LockView, mannequinId: string): boolean {
   if (scene.lock.pose) return false;
   const m = scene.mannequins.find((x) => x.id === mannequinId);
   return !!m && !m.locked;
+}
+
+/**
+ * Static models (ADR-074) — placement, turn, size, delete: editable unless the master pose lock
+ * (which holds everything placed in the scene, so L freezes them too) or the model's own lock is on.
+ */
+export function canEditProp(scene: Pick<SceneContent, "lock" | "props">, propId: string): boolean {
+  if (scene.lock.pose) return false;
+  const p = scene.props.find((x) => x.id === propId);
+  return !!p && !p.locked;
 }
 
 /** Bulbs (select, drag, light panel): editable unless the lights lock is on. */
@@ -52,14 +62,26 @@ export function lockNotice(lock: SceneContent["lock"]): string {
   return `${list[0].toUpperCase()}${list.slice(1)} locked`;
 }
 
-export function isAnythingLocked(scene: LockView): boolean {
-  return scene.lock.pose || scene.lock.lights || scene.lock.view || scene.mannequins.some((m) => m.locked);
+export function isAnythingLocked(scene: LockView & Partial<Pick<SceneContent, "props">>): boolean {
+  return (
+    scene.lock.pose ||
+    scene.lock.lights ||
+    scene.lock.view ||
+    scene.mannequins.some((m) => m.locked) ||
+    (scene.props ?? []).some((p) => p.locked)
+  );
 }
 
 const POSE_KEYS = ["pose", "transform", "presetId", "proportions"] as const;
 
 function mannequinPoseChanged(a: SceneMannequin, b: SceneMannequin): boolean {
   return POSE_KEYS.some((k) => JSON.stringify(a[k]) !== JSON.stringify(b[k]));
+}
+
+const PROP_KEYS = ["transform", "model", "size"] as const;
+
+function propChanged(a: SceneProp, b: SceneProp): boolean {
+  return PROP_KEYS.some((k) => JSON.stringify(a[k]) !== JSON.stringify(b[k]));
 }
 
 function lightChanged(a: SceneLight, b: SceneLight): boolean {
@@ -82,6 +104,18 @@ export function changesLockedItems(current: SceneContent, target: SceneContent):
   if (current.lock.pose) {
     const currentIds = new Set(current.mannequins.map((m) => m.id));
     if (target.mannequins.some((m) => !currentIds.has(m.id))) return true;
+  }
+  // Static models follow the pose lock and their own lock (ADR-074).
+  const propsById = new Map(target.props.map((p) => [p.id, p]));
+  for (const p of current.props) {
+    if (!(current.lock.pose || p.locked)) continue;
+    const t = propsById.get(p.id);
+    if (!t) return true; // a locked static model would disappear
+    if (propChanged(p, t)) return true;
+  }
+  if (current.lock.pose) {
+    const currentIds = new Set(current.props.map((p) => p.id));
+    if (target.props.some((p) => !currentIds.has(p.id))) return true;
   }
   if (current.lock.lights) {
     if (current.lights.length !== target.lights.length) return true;

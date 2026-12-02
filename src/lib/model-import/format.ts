@@ -39,6 +39,8 @@ export type ModelImportErrorCode =
   | "EXTERNAL_RESOURCES"
   | "NO_SKELETON"
   | "UNSUPPORTED_RIG"
+  /** Static models (ADR-074): the file has no mesh to show. */
+  | "NO_GEOMETRY"
   | "LOAD_FAILED"
   | "OUT_OF_MEMORY"
   | "STORAGE_UNAVAILABLE"

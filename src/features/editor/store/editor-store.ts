@@ -12,7 +12,13 @@
 import { temporal } from "zundo";
 import { type StoreApi, createStore } from "zustand/vanilla";
 
-import { MAX_LIGHTS_PER_SCENE, MAX_MANNEQUINS_PER_SCENE, FIGURE_NAME_MAX_LENGTH } from "@/lib/config";
+import {
+  MAX_LIGHTS_PER_SCENE,
+  MAX_MANNEQUINS_PER_SCENE,
+  MAX_PROPS_PER_SCENE,
+  FIGURE_NAME_MAX_LENGTH,
+  PROP_NAME_MAX_LENGTH,
+} from "@/lib/config";
 import { type HumanBoneName, type PosableBoneName } from "@/lib/mannequin/bones";
 import { groundedHipsHeight } from "@/lib/mannequin/figure-model";
 import {
@@ -39,12 +45,14 @@ import type { HandPreset, PosePreset } from "@/lib/mannequin/presets/types";
 import { clampProportion } from "@/lib/mannequin/proportions";
 import { DOF_INDEX, type Dof, type SemanticAngles, clampDof } from "@/lib/mannequin/rom";
 import { resolveFigureModel } from "@/lib/model-import/figure-model";
+import { propLowestPoint, propNameFromFileName } from "@/lib/model-import/static-model";
 import { headingFrameToWorld } from "@/lib/pose-estimation/camera";
 import {
   type FigureTransform,
   type MannequinModelRef,
   MannequinModelRefSchema,
   type MaterialStyle,
+  type PropTransform,
   type ProportionKey,
   type ProportionOverrides,
   type SceneCamera,
@@ -53,7 +61,10 @@ import {
   type SceneLight,
   type SceneLock,
   type SceneMannequin,
+  type SceneProp,
   type Vec3,
+  SCENE_BOUNDS,
+  clampPropScale,
   createDefaultScene,
   createSceneObjectId,
   parseScene,
@@ -64,6 +75,7 @@ import {
   type SceneContent,
   canEditLights,
   canEditPose,
+  canEditProp,
   canMoveCamera,
   changesLockedItems,
   isMasterLocked,
@@ -76,7 +88,9 @@ export type Selection =
   | { kind: "none" }
   | { kind: "bone"; mannequinId: string; bone: PosableBoneName }
   | { kind: "mannequin"; mannequinId: string }
-  | { kind: "light"; lightId: string };
+  | { kind: "light"; lightId: string }
+  /** A static model (ADR-074). */
+  | { kind: "prop"; propId: string };
 
 export type Hover = { kind: "bone"; mannequinId: string; bone: HumanBoneName } | { kind: "light"; lightId: string } | null;
 
@@ -216,6 +230,25 @@ export interface EditorState {
    * measured on the model, so the mannequin fallback matches it). Keeps the floor clearance.
    */
   setMannequinModel: (mannequinId: string, model: MannequinModelRef | null, options?: { proportions?: ProportionOverrides }) => void;
+  // ── static models (ADR-074) ────────────────────────────────────────────────────────────
+  /**
+   * Adds a static model showing an imported file (8 per scene; not while the pose is locked) on the
+   * floor at a free spot, selects it and returns its id. `size`: the file's bounding-box size in its
+   * own units; `scale`: file units → meters (clamped).
+   */
+  addProp: (input: { model: MannequinModelRef; size: Vec3; scale: number; name?: string }) => string | null;
+  duplicateProp: (propId: string) => string | null;
+  removeProp: (propId: string) => void;
+  renameProp: (propId: string, name: string) => void;
+  setPropVisible: (propId: string, visible: boolean) => void;
+  setPropLocked: (propId: string, locked: boolean) => void;
+  /** Moves, turns or scales a static model (rounded; the scale is clamped like stored scales). */
+  setPropTransform: (propId: string, patch: Partial<PropTransform>) => void;
+  /**
+   * Puts the model's lowest point on the floor. `lowest`: that point's height relative to the pivot
+   * when the caller measured it on the loaded file; default: the turned bounding box's lowest corner.
+   */
+  dropPropToFloor: (propId: string, lowest?: number) => void;
   // ── lights & environment ───────────────────────────────────────────────────────────────
   addLight: () => string | null;
   updateLight: (lightId: string, patch: Partial<Omit<SceneLight, "id" | "kind">>) => void;
@@ -379,6 +412,46 @@ function freeSlotX(mannequins: readonly SceneMannequin[], near = 0): number {
   return round(near + mannequins.length * FIGURE_SPACING);
 }
 
+/** A free spot on the x axis (at depth `z`) near `nearX`, away from every figure and static model. */
+function freeSlotAmong(points: readonly Vec3[], nearX = 0, z = 0): number {
+  for (let k = 0; k < 40; k++) {
+    const step = Math.ceil(k / 2) * (k % 2 === 1 ? 1 : -1);
+    const x = nearX + step * FIGURE_SPACING;
+    if (points.every((p) => Math.hypot(p[0] - x, p[2] - z) > FIGURE_SPACING * 0.75)) return round(x);
+  }
+  return round(nearX + points.length * FIGURE_SPACING);
+}
+
+/** Where figures and static models stand (their floor positions). */
+function placedPoints(scene: SceneContent): Vec3[] {
+  return [...scene.mannequins.map((m) => m.transform.position), ...scene.props.map((p) => p.transform.position)];
+}
+
+/** Every scene object id (ids are unique across figures, lights and static models). */
+function allIds(scene: SceneContent): string[] {
+  return [...scene.mannequins.map((m) => m.id), ...scene.lights.map((l) => l.id), ...scene.props.map((p) => p.id)];
+}
+
+/** `base` (trimmed to `maxLength`), made unique among `existing` with " 2", " 3", … */
+function uniqueName(existing: readonly string[], base: string, maxLength: number): string {
+  const name = base.trim().slice(0, maxLength).trim() || "Model";
+  if (!existing.includes(name)) return name;
+  for (let i = 2; ; i++) {
+    const suffix = ` ${i}`;
+    const candidate = `${name.slice(0, maxLength - suffix.length).trimEnd()}${suffix}`;
+    if (!existing.includes(candidate)) return candidate;
+  }
+}
+
+/** Six significant digits: scales span from file units in micrometers to kilometers. */
+const roundScale = (v: number) => Number(v.toPrecision(6));
+
+/** Control characters can't be part of a static model's name (scene schema). */
+const withoutControlCharacters = (text: string) =>
+  Array.from(text)
+    .filter((c) => c.charCodeAt(0) >= 0x20 && c.charCodeAt(0) !== 0x7f)
+    .join("");
+
 function wrapDeg(v: number): number {
   let a = ((v + 180) % 360 + 360) % 360 - 180;
   if (a === -180) a = 180;
@@ -415,6 +488,27 @@ export function createEditorStore(init: { document?: unknown; persistence?: Part
             mannequins[idx] = next;
             return { ...scene, mannequins };
           });
+
+        const updateProp = (id: string, fn: (p: SceneProp) => SceneProp) =>
+          updateScene((scene) => {
+            const idx = scene.props.findIndex((p) => p.id === id);
+            if (idx < 0) return scene;
+            const next = fn(scene.props[idx]);
+            if (next === scene.props[idx]) return scene;
+            const props = [...scene.props];
+            props[idx] = next;
+            return { ...scene, props };
+          });
+
+        /** Static model edit with guard (ADR-074): the pose lock and the model's own lock hold it. */
+        const guardProp = (id: string): boolean => {
+          const { scene, gestureActive } = get();
+          if (canEditProp(scene, id)) return true;
+          if (!gestureActive) {
+            notify(scene.lock.pose ? "Pose locked — unlock to edit" : "This model is locked — unlock it to edit", "warning", "lock");
+          }
+          return false;
+        };
 
         /** Pose-level edit with guard + clamp; returns false (and explains) when locked. */
         const guardPose = (id: string): boolean => {
@@ -465,6 +559,8 @@ export function createEditorStore(init: { document?: unknown; persistence?: Part
             if (!scene.lights.some((l) => l.id === selection.lightId) || !canEditLights(scene)) {
               set({ selection: { kind: "none" } });
             }
+          } else if (selection.kind === "prop") {
+            if (!canEditProp(scene, selection.propId)) set({ selection: { kind: "none" } });
           }
         };
 
@@ -739,6 +835,102 @@ export function createEditorStore(init: { document?: unknown; persistence?: Part
               if (next.color) next.color = next.color.toLowerCase();
               return next.style === m.material.style && next.color === m.material.color ? m : { ...m, material: next };
             }),
+
+          addProp: ({ model, size, scale, name }) => {
+            const ref = MannequinModelRefSchema.safeParse(model);
+            if (!ref.success) return null;
+            const { scene } = get();
+            if (scene.lock.pose) {
+              notify("Pose locked — unlock to edit", "warning", "lock");
+              return null;
+            }
+            if (scene.props.length >= MAX_PROPS_PER_SCENE) {
+              notify(`A scene can hold up to ${MAX_PROPS_PER_SCENE} static models`, "warning");
+              return null;
+            }
+            const fileSize = size.map((v) => (Number.isFinite(v) && v > 0 ? Math.min(v, SCENE_BOUNDS.propFileSize.max) : 0)) as Vec3;
+            if (!(Math.max(...fileSize) > 0) || !(scale > 0)) return null;
+            const id = createSceneObjectId("prop", allIds(scene));
+            const base = withoutControlCharacters(name ?? propNameFromFileName(ref.data.name, PROP_NAME_MAX_LENGTH));
+            const prop: SceneProp = {
+              id,
+              name: uniqueName(scene.props.map((p) => p.name), base, PROP_NAME_MAX_LENGTH),
+              model: ref.data,
+              size: fileSize,
+              transform: { position: [freeSlotAmong(placedPoints(scene)), 0, 0], rotation: [0, 0, 0], scale: roundScale(clampPropScale(fileSize, scale)) },
+              visible: true,
+              locked: false,
+            };
+            set({ scene: { ...scene, props: [...scene.props, prop] }, selection: { kind: "prop", propId: id } });
+            return id;
+          },
+          duplicateProp: (sourceId) => {
+            const { scene } = get();
+            const src = scene.props.find((p) => p.id === sourceId);
+            if (!src) return null;
+            if (scene.lock.pose) {
+              notify("Pose locked — unlock to edit", "warning", "lock");
+              return null;
+            }
+            if (scene.props.length >= MAX_PROPS_PER_SCENE) {
+              notify(`A scene can hold up to ${MAX_PROPS_PER_SCENE} static models`, "warning");
+              return null;
+            }
+            const id = createSceneObjectId("prop", allIds(scene));
+            const [x, y, z] = src.transform.position;
+            const copy: SceneProp = {
+              ...structuredClone(src),
+              id,
+              name: uniqueName(scene.props.map((p) => p.name), `${src.name} copy`, PROP_NAME_MAX_LENGTH),
+              locked: false,
+              transform: { ...structuredClone(src.transform), position: [freeSlotAmong(placedPoints(scene), x, z), y, z] },
+            };
+            set({ scene: { ...scene, props: [...scene.props, copy] }, selection: { kind: "prop", propId: id } });
+            return id;
+          },
+          removeProp: (id) => {
+            if (!guardProp(id)) return;
+            updateScene((scene) => ({ ...scene, props: scene.props.filter((p) => p.id !== id) }));
+            sanitizeSelection();
+          },
+          renameProp: (id, name) => {
+            const trimmed = withoutControlCharacters(name).trim().slice(0, PROP_NAME_MAX_LENGTH).trim();
+            if (!trimmed) return;
+            updateProp(id, (p) => (p.name === trimmed ? p : { ...p, name: trimmed }));
+          },
+          setPropVisible: (id, visible) => updateProp(id, (p) => (p.visible === visible ? p : { ...p, visible })),
+          setPropLocked: (id, locked) => {
+            if (!get().scene.props.some((p) => p.id === id && p.locked !== locked)) return;
+            setUntracked((scene) => ({
+              ...scene,
+              props: scene.props.map((p) => (p.id === id && p.locked !== locked ? { ...p, locked } : p)),
+            }));
+            if (locked) {
+              set({ hover: null });
+              sanitizeSelection();
+            }
+          },
+          setPropTransform: (id, patch) => {
+            if (!guardProp(id)) return;
+            updateProp(id, (p) => {
+              const limit = SCENE_BOUNDS.maxPositionMeters;
+              const position = (patch.position ?? p.transform.position).map((v) => round(Math.max(-limit, Math.min(limit, v)))) as Vec3;
+              const rotation = (patch.rotation ?? p.transform.rotation).map((v) => round(wrapDeg(v), 3)) as Vec3;
+              const scale =
+                patch.scale !== undefined && patch.scale > 0 ? roundScale(clampPropScale(p.size, patch.scale)) : p.transform.scale;
+              const next = { position, rotation, scale };
+              return JSON.stringify(next) === JSON.stringify(p.transform) ? p : { ...p, transform: next };
+            });
+          },
+          dropPropToFloor: (id, lowest) => {
+            if (!guardProp(id)) return;
+            updateProp(id, (p) => {
+              const bottom = lowest ?? propLowestPoint(p.size, p.transform.scale, p.transform.rotation);
+              const y = round(-bottom) || 0; // never -0
+              if (y === p.transform.position[1]) return p;
+              return { ...p, transform: { ...p.transform, position: [p.transform.position[0], y, p.transform.position[2]] } };
+            });
+          },
 
           addLight: () => {
             if (!guardLights()) return null;

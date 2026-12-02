@@ -281,6 +281,25 @@ describe("CloudSession", () => {
     expect(backend.kinds()).toEqual(["scene", "scene+thumbnail"]);
   });
 
+  it("never uploads a thumbnail while the scene has a static model (ADR-074)", async () => {
+    const prop = {
+      id: "prop_statue",
+      name: "Statue",
+      model: { source: "local" as const, id: "b".repeat(64), name: "statue.glb", format: "glb" as const },
+      size: [0.6, 1.8, 0.5] as [number, number, number],
+      transform: { position: [1, 0, 0] as [number, number, number], rotation: [0, 0, 0] as [number, number, number], scale: 1 },
+      visible: true,
+      locked: false,
+    };
+    store.setState({ scene: { ...store.getState().scene, props: [prop] } });
+    ambient(0.5);
+    await tick(3_000);
+    await tick(300_000);
+    expect(backend.requests.some((body) => "thumbnail" in body)).toBe(false);
+    expect(makeThumbnail).not.toHaveBeenCalled();
+    expect(backend.server.scene.props).toEqual([prop]); // the reference itself is saved
+  });
+
   it("doesn't send a thumbnail that didn't change", async () => {
     makeThumbnail.mockResolvedValue(`${IMAGE}same`);
     ambient(0.5);

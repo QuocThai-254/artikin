@@ -115,8 +115,12 @@ function unposableError(skeleton: SkeletonSummary | null, missing: readonly stri
   return new ModelImportError("UNSUPPORTED_RIG", unrecognisedRigMessage(skeleton, missing));
 }
 
-/** Parses, maps and analyses a model; throws `ModelImportError` (or an allocation error, see `toModelImportError`). */
-export async function loadModelAsset(input: LoadModelInput): Promise<ImportedModelAsset> {
+/**
+ * Parses a model file in memory (offline loading manager, meshopt, three-vrm for VRM files) and
+ * returns the glTF result. The input's bytes are handed over (see `LoadModelInput.data`). Throws
+ * `ModelImportError` (or an allocation error, see `toModelImportError`).
+ */
+export async function parseModelFile(input: LoadModelInput): Promise<GLTF> {
   if (!input.data) throw new ModelImportError("LOAD_FAILED", "The model could not be read.");
   let bytes: ArrayBuffer | null = isBlob(input.data) ? await input.data.arrayBuffer() : input.data;
   input.data = null;
@@ -136,17 +140,32 @@ export async function loadModelAsset(input: LoadModelInput): Promise<ImportedMod
         }),
     );
   }
-  let parsed: ParsedModel;
   try {
     // The loader copies the GLB's binary chunk synchronously when parsing starts; dropping the file's
     // bytes before awaiting keeps one copy of the model in memory instead of two.
     const parsing = loader.parseAsync(bytes, "");
     bytes = null;
-    // Only the scene and its bones are kept: the parser (binary chunk, image data) can be freed now.
-    parsed = sceneAndHumanoid(await parsing);
+    return await parsing;
   } catch (error) {
-    if (isOutOfMemoryError(error)) throw error;
-    throw new ModelImportError("LOAD_FAILED", `The model could not be read${error instanceof Error && error.message ? `: ${error.message}` : "."}`);
+    throw loadFailed(error);
+  }
+}
+
+/** An allocation error as it is (see `toModelImportError`), anything else as `LOAD_FAILED`. */
+function loadFailed(error: unknown): Error {
+  if (error instanceof Error && isOutOfMemoryError(error)) return error;
+  return new ModelImportError("LOAD_FAILED", `The model could not be read${error instanceof Error && error.message ? `: ${error.message}` : "."}`);
+}
+
+/** Parses, maps and analyses a model; throws `ModelImportError` (or an allocation error, see `toModelImportError`). */
+export async function loadModelAsset(input: LoadModelInput): Promise<ImportedModelAsset> {
+  const gltf = await parseModelFile(input);
+  let parsed: ParsedModel;
+  try {
+    // Only the scene and its bones are kept: the parser (binary chunk, image data) can be freed now.
+    parsed = sceneAndHumanoid(gltf);
+  } catch (error) {
+    throw loadFailed(error);
   }
   const { template, humanoid, format, skeleton } = parsed;
   const missing = REQUIRED_MODEL_BONES.filter((bone) => !humanoid[bone]);
