@@ -36,9 +36,11 @@ describe("database schema (in-memory PGlite)", () => {
       "account",
       "ai_usage",
       "figure_preset",
+      "model_usage",
       "rate_limit",
       "session",
       "user",
+      "user_model",
       "verification",
       "workspace",
     ]);

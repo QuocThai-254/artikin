@@ -5,7 +5,7 @@ import type { AuthSession } from "@/lib/auth/auth";
 import { getRouteSession } from "@/lib/auth/session";
 import { describeErrorForLog } from "@/lib/db/log";
 
-import { AppError, PayloadTooLargeError, UnauthorizedError, ValidationError } from "./errors";
+import { AppError, ForbiddenError, PayloadTooLargeError, UnauthorizedError, ValidationError } from "./errors";
 
 /**
  * HTTP helpers for the JSON API route handlers (ARCHITECTURE §12): session guard, bounded JSON
@@ -186,6 +186,18 @@ export async function readJsonBody(
 /** Second argument Next.js passes to route handlers. */
 export interface RouteHandlerContext<Params> {
   params: Promise<Params>;
+}
+
+/**
+ * Refuses a side-effecting `GET` (counting a download, redeeming a ticket) that another site made
+ * the browser send: top-level navigations carry the `SameSite=Lax` session cookie. Browsers send
+ * `Sec-Fetch-Site`; it must be `same-origin` (or `none`, typed by the user) when present.
+ */
+export function assertSameOriginRequest(request: Request): void {
+  const site = request.headers.get("sec-fetch-site");
+  if (site !== null && site !== "same-origin" && site !== "none") {
+    throw new ForbiddenError("Open this from Artikin.");
+  }
 }
 
 export interface AuthenticatedContext<Params> {

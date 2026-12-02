@@ -1,4 +1,5 @@
 import type { ApiErrorCode } from "@/features/workspaces/contract";
+import type { ModelLimitDetails, ModelQuotaDetails, ModelSizeMismatchDetails } from "@/lib/model-cloud/contract";
 
 /**
  * Expected (client-caused) errors of the server layer. Route handlers turn them into
@@ -188,5 +189,145 @@ export class AssistantProviderError extends AppError {
 export class AssistantTimeoutError extends AppError {
   constructor() {
     super("AI_TIMEOUT", 504, "The AI provider took too long to answer. Please try again.");
+  }
+}
+
+/** A side-effecting request that another site made the browser send, or a bad storage signature. */
+export class ForbiddenError extends AppError {
+  constructor(message = "This request isn't allowed.") {
+    super("FORBIDDEN", 403, message);
+  }
+}
+
+// --- Model cloud library (ADR-073, ARCHITECTURE §9.11) ---------------------------------------------
+// The editor shows these messages as they are, so they are written as UI copy: what happened, what
+// to do, and that the model keeps working on the device it was imported on.
+
+const MIB = 1024 * 1024;
+const GIB = 1024 * MIB;
+const MONTH_NAMES = [
+  "January", "February", "March", "April", "May", "June",
+  "July", "August", "September", "October", "November", "December",
+];
+
+/** "400 MB", "120.6 MB", "3 GB", "820 KB" — binary units like the 200 MB file limit, rounded up. */
+export function formatStorageSize(bytes: number): string {
+  if (bytes <= 0) return "0 MB";
+  if (bytes < MIB) return `${Math.ceil(bytes / 1024)} KB`;
+  const [value, unit] = bytes < GIB ? [bytes / MIB, "MB"] : [bytes / GIB, "GB"];
+  const rounded = Math.ceil(value * 10) / 10;
+  return `${Number.isInteger(rounded) ? rounded : rounded.toFixed(1)} ${unit}`;
+}
+
+/** "January 1, 2027" (UTC). */
+export function formatResetDate(iso: string): string {
+  const date = new Date(iso);
+  return `${MONTH_NAMES[date.getUTCMonth()]} ${date.getUTCDate()}, ${date.getUTCFullYear()}`;
+}
+
+const STAYS_ON_DEVICE = "The model still works on this device.";
+
+/** The account's model count or bytes (uploads in progress included). */
+export class ModelLimitError extends AppError {
+  constructor(details: ModelLimitDetails) {
+    const message =
+      details.limit === 0
+        ? `Saving models to your account is switched off on this site. ${STAYS_ON_DEVICE}`
+        : details.kind === "count"
+          ? `Your account already keeps ${details.limit} models, the limit. Delete one in Saved models to keep this one too. ${STAYS_ON_DEVICE}`
+          : `Your account can keep ${formatStorageSize(details.limit)} of models: ${formatStorageSize(details.used)} are used and this one needs ${formatStorageSize(details.size)}. Delete a model in Saved models to make room. ${STAYS_ON_DEVICE}`;
+    super("MODEL_LIMIT_REACHED", 409, message, details);
+  }
+}
+
+/** The site's storage cap (`MODEL_CLOUD_SITE_STORAGE_MB`). */
+export class ModelStorageFullError extends AppError {
+  constructor() {
+    super(
+      "MODEL_STORAGE_FULL",
+      409,
+      "Artikin's model storage is full right now, so this model wasn't saved to your account. It stays on this device and works as usual.",
+    );
+  }
+}
+
+/** Uploads this UTC month — the account's or the whole site's. */
+export class ModelUploadQuotaError extends AppError {
+  constructor(details: ModelQuotaDetails) {
+    const reset = formatResetDate(details.resetsAt);
+    const message =
+      details.limit === 0
+        ? `Saving models to your account is switched off on this site. ${STAYS_ON_DEVICE}`
+        : details.scope === "user"
+          ? `You've saved ${details.limit} models to your account this month, the most per month. You can save more from ${reset}. ${STAYS_ON_DEVICE}`
+          : `Artikin has reached this month's limit for saving models. You can save models again from ${reset}. ${STAYS_ON_DEVICE}`;
+    super("MODEL_UPLOAD_QUOTA_REACHED", 429, message, { ...details });
+  }
+}
+
+/** Downloaded bytes this UTC month — the account's or the whole site's. */
+export class ModelDownloadQuotaError extends AppError {
+  constructor(details: ModelQuotaDetails) {
+    const reset = formatResetDate(details.resetsAt);
+    const importHere = "You can still import the model file on this device.";
+    const message =
+      details.limit === 0
+        ? `Downloading models from your account is switched off on this site. ${importHere}`
+        : details.scope === "user"
+          ? `You've downloaded ${formatStorageSize(details.limit)} of models from your account this month, the limit. Downloads work again from ${reset}. ${importHere}`
+          : `Artikin has used up this month's model downloads for everyone. Downloads work again from ${reset}. ${importHere}`;
+    super("MODEL_DOWNLOAD_QUOTA_REACHED", 429, message, { ...details });
+  }
+}
+
+/** The account isn't on `MODEL_CLOUD_ALLOWED_EMAILS`. */
+export class ModelCloudNotAllowedError extends AppError {
+  constructor() {
+    super(
+      "MODEL_CLOUD_NOT_ALLOWED",
+      403,
+      "Saving models to your account isn't available for this account. Imported models keep working on the device you import them on.",
+    );
+  }
+}
+
+/** No model storage on this server (`MODEL_STORAGE`, ARCHITECTURE §16.1). */
+export class ModelStorageNotConfiguredError extends AppError {
+  constructor() {
+    super(
+      "MODEL_STORAGE_NOT_CONFIGURED",
+      503,
+      "This site doesn't keep models in accounts. Imported models keep working on the device you import them on.",
+    );
+  }
+}
+
+/** The storage service failed (details are logged without data). */
+export class ModelStorageUnavailableError extends AppError {
+  constructor() {
+    super(
+      "MODEL_STORAGE_UNAVAILABLE",
+      503,
+      `Artikin's model storage isn't responding right now. Try again in a few minutes. ${STAYS_ON_DEVICE}`,
+    );
+  }
+}
+
+/** Complete was called before the file arrived. */
+export class ModelUploadIncompleteError extends AppError {
+  constructor() {
+    super("MODEL_UPLOAD_INCOMPLETE", 409, "The model file hasn't finished uploading. Upload it again.");
+  }
+}
+
+/** The stored file's size differs from the declared one; it has been removed. */
+export class ModelSizeMismatchError extends AppError {
+  constructor(details: ModelSizeMismatchDetails) {
+    super(
+      "MODEL_SIZE_MISMATCH",
+      422,
+      "The uploaded file doesn't match the model, so it was removed. Save the model to your account again.",
+      { ...details },
+    );
   }
 }
