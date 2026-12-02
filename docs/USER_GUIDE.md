@@ -585,8 +585,39 @@ bones, hand poses won't show on it.
 
 The file is stored only in this browser on this device; the scene keeps just its name. Common
 errors: a text .gltf, other 3D formats, files that refer to external textures, compressed meshes
-or textures, and GLB skeletons without the common humanoid bone names (Hips, Spine, LeftArm,
-LeftForeArm, …). The error message says what is wrong, and most say how to re-export the file.
+or textures, and GLB files without a humanoid skeleton Artikin can read (see "Which GLB skeletons
+work"). The error message says what is wrong, and most say how to re-export the file.
+
+### Which GLB skeletons work
+
+<!-- keywords: unsupported rig, skeleton, bones, bone names, rig, rename bones, no skeleton, can't be posed, missing bones, couldn't find a humanoid skeleton, frozen pose, japanese bone names -->
+
+**Import your own model** needs a humanoid skeleton. A VRM file says which bone is which. In a GLB,
+Artikin reads the bone names and recognises the naming styles that 3D tools and game engines
+commonly use, for example:
+
+- `Hips`, `Spine1`, `LeftArm`, `LeftForeArm`, `LeftUpLeg`, `LeftLeg`
+- `pelvis`, `spine_01`, `upperarm_l`, `lowerarm_l`, `thigh_l`, `calf_l`
+- `Bip001 Pelvis`, `Bip001 L UpperArm`, `Bip001 L Thigh`
+- `DEF-spine.001`, `DEF-upper_arm.L`, `DEF-thigh.L`
+- `J_Bip_L_UpperArm`, `CC_Base_L_Upperarm`, `lShldrBend`, `lThighBend`
+- Japanese names such as `下半身`, `上半身`, `左腕`, `左ひじ`, `左足`, `左ひざ`
+- `UpperArm`, `Forearm`, `Thigh`, `Shin` or `Foot` with `Left`/`Right`, `L_`/`R_`, `_l`/`_r` or
+  `.L`/`.R`
+
+Numbers that exporters add to names (`Hips_01`, `Hips.001`) are ignored, and twist, IK and control
+bones are skipped. The skeleton needs the hips, spine, head, both arms with their hands and both legs
+with their feet; fingers, toes, neck and shoulders are optional.
+
+When a model can't be posed, the dialog says why:
+
+- "This model has no skeleton": the file is only a mesh, for example a model frozen in one pose.
+  Add a humanoid rig to it in a 3D modelling tool, or use a VRM.
+- "Artikin couldn't find a humanoid skeleton" or "Artikin recognised only … of the 15 humanoid
+  bones": the file has bones, but not with names Artikin knows. The message quotes some of the
+  file's bone names and lists what is missing. Rename the bones in a 3D modelling tool to common
+  humanoid names (Hips, Spine, Head, LeftArm, LeftForeArm, LeftHand, LeftUpLeg, LeftLeg, LeftFoot),
+  or export a VRM with a humanoid bone mapping.
 
 ### Switch, replace or remove an imported model
 
@@ -1501,7 +1532,8 @@ shows the mannequin instead; the pose is kept. Choose the same file again to see
 
 If an import fails, read the error in the dialog: it says what is wrong with the file, for example
 "This file refers to external files. Export a self-contained GLB or VRM (embedded textures)." Files
-over 200 MB, text .gltf files and other 3D formats aren't supported. "Not enough browser storage"
+over 200 MB, text .gltf files and other 3D formats aren't supported, and a GLB needs a humanoid
+skeleton Artikin can read (see "Which GLB skeletons work"). "Not enough browser storage"
 names the space the model needs and the space that is free: remove models you don't use (**Saved
 models**, then **Remove**) or free up disk space. "This device ran out of memory" means the model is
 too heavy for this device: close other tabs, or use a smaller file with smaller textures.

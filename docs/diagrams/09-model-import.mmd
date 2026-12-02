@@ -3,7 +3,7 @@ flowchart TB
   check["1 · Validate<br/>≤ 200 MB · GLB · glTF 2.0<br/>no external URIs, no Draco or KTX2"]
   hash["2 · SHA-256 fingerprint = model id"]
   load["3 · Load on demand<br/>GLTFLoader + three-vrm"]
-  map["4 · Map humanoid bones<br/>VRM extension or Mixamo names"]
+  map["4 · Map humanoid bones<br/>VRM extension or bone names"]
   analyse["5 · Analyse<br/>rest deltas · skeleton layout<br/>grounding samples · colliders"]
   idb[("IndexedDB artikin-models<br/>this browser only")]
   rig["Imported rig<br/>driven by Artikin's semantic pose"]
