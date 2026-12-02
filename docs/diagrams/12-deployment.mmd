@@ -8,3 +8,5 @@ flowchart TB
   nb --> cdn["Vercel CDN<br/>prerendered pages + assets"]
   nb --> fns["Node.js functions<br/>sin1 · Singapore"]
   fns -->|"pooled, max 1 connection per instance"| neon
+  fns -->|"presigned URLs · head · delete<br/>OIDC · optional"| blob[("Vercel Blob · private store<br/>model files · Hobby")]
+  browser(["Signed-in browser"]) -.->|"model file bytes<br/>presigned PUT / GET"| blob

@@ -125,7 +125,7 @@ flowchart TB
     rAuth["(auth) · sign-in, sign-up"]
     rDash["(app) · workspaces dashboard"]
     rEd["editor · editor/[workspaceId]"]
-    rApi["api/auth · api/workspaces · api/presets · api/assistant"]
+    rApi["api/auth · api/workspaces · api/presets · api/assistant · api/models"]
   end
   subgraph features["src/features · UI by domain"]
     direction TB
@@ -136,11 +136,12 @@ flowchart TB
     fAi["assistant<br/>API contract · client · consent · photo pipeline"]
   end
   comps["src/components<br/>site chrome · shadcn/ui"]
-  server["src/server<br/>workspace & preset services · AI assistant<br/>HTTP helpers · errors"]
+  server["src/server<br/>workspace & preset services · AI assistant<br/>model library · HTTP helpers · errors"]
   subgraph lib["src/lib · shared, mostly pure TypeScript"]
     direction TB
     lAuth["auth<br/>Better Auth server + client"]
     lModel["model-import<br/>format · analysis · retargeting · storage"]
+    lCloud["model-cloud<br/>model library API contract"]
     lDb["db<br/>Drizzle schema · driver selection"]
     lScene["scene<br/>document schema"]
     lMan["mannequin<br/>skeleton · ROM · FK/IK · mesh · presets"]
@@ -159,18 +160,21 @@ flowchart TB
   lAuth --> lDb
   lDb --> lScene
   lModel --> lScene
+  lCloud --> lModel
+  lCloud --> lScene
   lScene --> lMan
 ```
 
 - Arrows point from the importing layer or module to the imported one; there are no cycles between
-  layers. Inside `src/lib`: `auth` → `db` → `scene` → `mannequin`, and `model-import` → `scene`
-  (and `mannequin`).
+  layers. Inside `src/lib`: `auth` → `db` → `scene` → `mannequin`, `model-import` → `scene`
+  (and `mannequin`), and `model-cloud` → `model-import` (the 200 MB limit) and `scene` (the model
+  reference's id, name and format).
 - `src/lib/mannequin` and `src/lib/scene` are pure TypeScript (three.js only in `materials.ts` and
   `mesh/three-rig.ts`), so the server reuses them for validation and the range-of-motion clamp. All
   three.js / React Three Fiber code lives in `src/features/editor/scene/`.
 - Server code reuses client-safe modules on purpose: `src/server` imports the API contracts
   (`features/workspaces/contract.ts`, `features/figure-presets/contract.ts`,
-  `features/assistant/contract.ts`) and the preset document schema
+  `features/assistant/contract.ts`, `lib/model-cloud/contract.ts`) and the preset document schema
   (`lib/mannequin/presets/figure-preset.ts`), and `lib/auth` imports the destination sanitizer
   (`features/auth/callback-url.ts`). The editor talks to the API only through the typed clients in
   `features/workspaces/api-client.ts`, `features/figure-presets/api-client.ts` and
@@ -202,6 +206,8 @@ artikin/
    │  ├─ api/workspaces/            # GET list · POST create · [id]/ GET, PATCH, DELETE · duplicate/ · thumbnail/
    │  ├─ api/presets/               # personal figure presets: GET list · POST create · [id]/ PATCH, DELETE
 │  ├─ api/assistant/             # AI assistant: GET today's usage · POST a message (or photo)
+   │  ├─ api/models/                # model library: GET · POST reserve · [id]/ DELETE · complete/ · download/ · content/
+   │  ├─ api/model-storage/         # local storage adapter's signed PUT/GET links (MODEL_STORAGE=local only)
    │  └─ dev/model-import/          # developer harness (answers 404 in production)
    ├─ components/                   # site-header · site-footer · user-menu · auth-switch · brand/ · ui/ (shadcn)
    ├─ features/
@@ -226,10 +232,11 @@ artikin/
    │  │                             # mesh/ (procedural mesh, rig, picking), presets/ (pose, hand, body,
    │  │                             # personal figure preset document)
    │  ├─ model-import/              # format checks, analysis, retargeting, IndexedDB storage, testing/
+   │  ├─ model-cloud/               # model library API contract (zod schemas, limits, error codes) · testing.ts
    │  ├─ pose-estimation/           # detected-keypoint contract, pose fitter, synthetic detections (§9.12)
    │  ├─ auth/                      # Better Auth server + client, session helpers, hint cookie plugin
    │  └─ db/                        # Drizzle schema (+ generated auth tables), client: postgres.js / PGlite
-   ├─ server/                       # workspaces.ts · figure-presets.ts (services) · assistant/ (AI assistant) · http.ts · errors.ts
+   ├─ server/                       # workspaces.ts · figure-presets.ts (services) · assistant/ (AI assistant) · model-cloud/ (model library) · http.ts · errors.ts
    ├─ test/                         # Vitest setup
    └─ types/                        # ambient types
 ```
@@ -289,6 +296,8 @@ S7's generated brand assets.
 | `src/server/errors.ts` · `src/server/http.ts` | `AppError` subclasses (`UnauthorizedError`, `NotFoundError`, `ValidationError`, `PayloadTooLargeError`, `WorkspaceLimitError`, `WorkspaceConflictError`) · `withSession()`, `readJsonBody()` (640 KB cap, JSON only), `discardRequestBody()` (unread bodies drained before answering, ADR-039), `jsonResponse`/`noContentResponse`/`toErrorResponse` |
 | `src/app/api/workspaces/**` | Route handlers (§12) incl. `[id]/thumbnail` (cacheable preview images, ADR-057) + `workspaces-api.test.ts` |
 | `src/server/figure-presets.ts` · `src/app/api/presets/**` | Personal figure preset service (the only module touching `figure_preset`): `createFigurePresetService({ db, maxPresetsPerUser, maxPresetBytes? })`, `getFigurePresetService()`; route handlers (§12) + `presets-api.test.ts` |
+| `src/server/model-cloud/**` · `src/app/api/models/**` · `src/app/api/model-storage/route.ts` | Model library (§9.11, ADR-073; the only modules touching `user_model` and `model_usage`): `config.ts` (`MODEL_STORAGE`, limits, E2E overrides), `storage.ts` (`ModelStorage`, `modelStorageKey`), `blob-storage.ts` (Vercel Blob, SDK loaded lazily), `local-storage.ts` (signed same-origin links), `usage.ts` (monthly counters), `service.ts` (`createModelCloudService`), `index.ts` (`getModelCloudService(request)`, `getLocalModelStorage()`); route handlers (§12) + `models-api.test.ts` |
+| `src/lib/model-cloud/contract.ts` · `testing.ts` | Client-safe model library contract (request and response schemas, `CloudModel`, transfer instructions, `MODEL_CLOUD_DEFAULT_LIMITS`, `MODEL_CLOUD_ERROR_CODES`, paths) · the E2E-only override header |
 | `src/features/figure-presets/contract.ts` · `api-client.ts` | Client-safe preset API contract (`FigurePreset`, bodies, `FigurePresetNameSchema`, `MAX_FIGURE_PRESET_REQUEST_BYTES`) · typed browser client `figurePresetApi` / `createFigurePresetApiClient()` with `FigurePresetApiError` |
 | `src/features/workspaces/contract.ts` · `api-client.ts` | Client-safe API contract (`WorkspaceSummary`, `Workspace`, bodies, `ApiErrorCode`, `WorkspaceNameSchema`, `checkThumbnailDataUrl`, `MAX_REQUEST_BODY_BYTES`) · typed browser client `workspaceApi` / `createWorkspaceApiClient()` with `WorkspaceApiError` |
 | `src/features/workspaces/*.tsx` · `relative-time.ts` | Dashboard: `WorkspaceDashboard`, `WorkspaceCard`, `UsageMeter`, `WorkspaceThumbnail` (+ `MannequinGlyph` placeholder), rename/delete dialogs, `useClock` / `formatEditedAt` |
@@ -331,6 +340,7 @@ flowchart TB
 erDiagram
   user ||--o{ workspace : "owns (max 5)"
   user ||--o{ figure_preset : "owns (max 50)"
+  user ||--o{ user_model : "keeps (max 5)"
   user ||--o{ session : "signs in with"
   user ||--o{ account : "authenticates via"
   user {
@@ -361,6 +371,19 @@ erDiagram
     timestamptz created_at "ms precision"
     timestamptz updated_at "ms precision"
   }
+  user_model {
+    text user_id PK, FK "on delete cascade"
+    text id PK "SHA-256 of the file"
+    varchar name "1-80 characters"
+    text format "vrm or glb"
+    bigint size_bytes
+    text storage_key "models/user/id.glb"
+    text status "pending or ready"
+    timestamptz upload_expires_at
+    text download_ticket "single use"
+    timestamptz created_at
+    timestamptz updated_at
+  }
   session {
     text id PK
     text user_id FK
@@ -386,8 +409,8 @@ erDiagram
   }
 ```
 
-Standalone tables (no relations): Better Auth's `verification` and `rate_limit`, and the assistant's
-`ai_usage` (§9.13):
+Standalone tables (no relations): Better Auth's `verification` and `rate_limit`, the assistant's
+`ai_usage` (§9.13) and the model library's monthly `model_usage` (§9.11, ADR-073):
 
 ```mermaid
 erDiagram
@@ -410,6 +433,12 @@ erDiagram
     date day PK "UTC day"
     text kind PK "chat or pose"
     integer count "conditional upsert"
+  }
+  model_usage {
+    text scope PK "user:<id> or global"
+    date month PK "first day, UTC"
+    text kind PK "uploads or download_bytes"
+    bigint amount "conditional upsert"
   }
 ```
 
@@ -463,6 +492,30 @@ Primary key `ai_usage_pk` `(scope, day, kind)`. Increments are conditional upser
 the global scope in one transaction (§9.13). Nothing else of a conversation is stored. Manual prune:
 `DELETE FROM ai_usage WHERE day < current_date - 30;`. Migration: `drizzle/0002_ai_usage.sql`.
 
+`user_model` — the private model library: one row per account and model file (owner request of
+2026-12-02, ADR-073, §9.11):
+
+| Column | Type | Constraints / notes |
+|---|---|---|
+| `user_id` | `text` | NOT NULL, FK → `user.id` **ON DELETE CASCADE**; PK `user_model_pk` `(user_id, id)` |
+| `id` | `text` | NOT NULL, lowercase hex SHA-256 of the file (the scene's `model.id`); check `user_model_id_sha256` (`~ '^[0-9a-f]{64}$'`) |
+| `name` | `varchar(80)` | NOT NULL, the file name as the scene reference keeps it (`MODEL_NAME_MAX_LENGTH`); check `user_model_name_not_blank` |
+| `format` | `text` | NOT NULL, `vrm` or `glb`; check `user_model_format_valid` |
+| `size_bytes` | `bigint` | NOT NULL, > 0: the declared size, checked against the stored file at completion |
+| `storage_key` | `text` | NOT NULL, `models/<user id>/<id>.glb`, derived on the server from the session's user id and the validated hash only |
+| `status` | `text` | NOT NULL, `pending` (upload reserved) or `ready`; check `user_model_status_valid` |
+| `upload_expires_at` | `timestamptz(3)` | NULL; a pending row counts toward the quotas until this + the grace period (30 min), then it is ignored and removed lazily, row and file |
+| `download_ticket` / `download_ticket_expires_at` | `text` / `timestamptz(3)` | NULL; the single-use ticket of the latest download's fallback stream |
+| `created_at` / `updated_at` | `timestamptz(3)` | NOT NULL default `now()` |
+
+Index `user_model_status_expiry_idx` `(status, upload_expires_at)` finds expired reservations.
+`model_usage` — the library's monthly counters, scope `user:<id>` or `global`, `month` = the first
+day of the UTC month, `kind` `uploads` (new reservations) or `download_bytes` (bytes of the downloads
+handed out); PK `model_usage_pk` `(scope, month, kind)`, check `model_usage_kind_valid`. Increments
+are conditional upserts like `ai_usage`'s (`amount + n <= limit`; a first row must fit on its own).
+Manual prune: `DELETE FROM model_usage WHERE month < current_date - 62;`. Migration:
+`drizzle/0003_model_cloud.sql`. File bytes are never stored in the database.
+
 **As implemented (M1):** `src/lib/db/schema.ts` defines `workspace` and re-exports the Better Auth
 tables generated by the Better Auth CLI 1.7.26 into `src/lib/db/auth-schema.ts`: `user`, `session`,
 `account`, `verification` and `rate_limit` (snake_case columns; the generated auth timestamps are
@@ -471,8 +524,9 @@ tables generated by the Better Auth CLI 1.7.26 into `src/lib/db/auth-schema.ts`:
 (millisecond precision) so `updated_at` round-trips exactly through JavaScript `Date`/ISO strings
 — required for the optimistic-concurrency check (§6.4). Index `workspace_user_updated_idx`; check
 constraint `workspace_name_not_blank` (`char_length(btrim(name)) > 0`). Initial migration:
-`drizzle/0000_init.sql`; `figure_preset` came with `drizzle/0001_figure_preset.sql` (F15) and
-`ai_usage` with `drizzle/0002_ai_usage.sql` (F16).
+`drizzle/0000_init.sql`; `figure_preset` came with `drizzle/0001_figure_preset.sql` (F15),
+`ai_usage` with `drizzle/0002_ai_usage.sql` (F16) and `user_model` + `model_usage` with
+`drizzle/0003_model_cloud.sql` (ADR-073).
 
 ## 6. Database operation
 
@@ -1505,6 +1559,38 @@ also raise one toast per model. Test ids: `model-import-dialog`, `model-import-d
 `window.__artikinModelImport.status(id)` / `.asset(id)`. Development-only harness:
 `/dev/model-import` (`notFound()` in production builds).
 
+#### Account copy — server half (ADR-073) — `src/server/model-cloud/`, `src/app/api/models/**` *(implemented — S3)*
+
+The private model library behind the opt-in account copy (owner request 2026-12-02: "wherever I
+import a model, it must show when I open the workspace on another device"). Files live in object
+storage, one per account and SHA-256; `user_model` and `model_usage` (§5) hold the rows and the
+monthly counters; the contract is `src/lib/model-cloud/contract.ts` (zod schemas, types, error
+codes, default limits), the endpoints are in §12. **File bytes go straight between the browser and
+the storage** (Vercel Functions take at most 4.5 MB per request): the server only hands out
+provider-neutral instructions `{ method, url, headers, expiresAt }`, checks sizes and counts. The
+one exception is the fallback stream for browsers whose direct download fails.
+
+| Part | Module | Behaviour |
+|---|---|---|
+| Storage choice | `config.ts` | `MODEL_STORAGE=auto` (default): **Vercel Blob** only in a production build on Vercel (`VERCEL=1`) with a connected store (`BLOB_STORE_ID` + the platform's OIDC token, or `BLOB_READ_WRITE_TOKEN`), else off; `local`: the local adapter (development, E2E; ignored on Vercel); `off`. An invalid variable switches the library off and logs only its name. Development, tests and E2E therefore never load `@vercel/blob`, whose OIDC helper could otherwise run the Vercel CLI and reach the network |
+| Vercel Blob adapter | `blob-storage.ts` | A **private** store. The SDK is imported lazily, only by this adapter (server chunks only; tests inject a fake). One store-wide delegation token per operation (`issueSignedToken`, `put` capped at 200 MB and `model/gltf-binary`, `get`) is kept up to an hour and reused; `presignUrl` (a local HMAC) signs each URL for one pathname, operation, expiry and — uploads — `maximumSizeInBytes` = the declared size, the content type, `allowOverwrite: false`, no random suffix. Upload headers are exactly those of the SDK's own browser upload (`uploadPresigned`, one non-multipart `PUT`): `x-api-blob-request-id`, `x-vercel-blob-store-id`, `x-api-blob-request-attempt: 0`, `x-api-version: 13`, `x-content-length`, `x-vercel-blob-access: private`, `x-content-type`; a unit test reads the installed SDK's source to confirm them. `head` (size), `del`, `get` (fallback stream); control calls give up after 5 s; provider failures → `503 MODEL_STORAGE_UNAVAILABLE`, logged as class names only |
+| Local adapter | `local-storage.ts`, route `/api/model-storage` | Files under `MODEL_STORAGE_DIR` (default `.data/model-blobs`, git-ignored) at their storage key. Instructions point at the site's own route with an HMAC-SHA256 signature over operation, key, size cap and expiry (key derived from `BETTER_AUTH_SECRET`, else a random per-process secret); the signature is the only authorization, like a presigned Blob URL (no session; the proxy doesn't match `/api`; a `PUT` with a binary body can't come from a cross-site form). Streams `PUT` to a temporary file and renames it, refuses more than the cap (`413`) and an existing file (`409`), tampered or expired links (`403 FORBIDDEN`); `GET` streams the file. `404` on any other configuration |
+| Reserve | `service.ts` `reserve` | Already ready → `200 ready`. Otherwise presign first (no side effects), then one transaction: lock the account's `user` row; drop its expired reservations; count (`userModels`) and bytes (`userBytes`) of ready rows plus pending rows holding their place; monthly uploads per account and site (conditional upserts — the site row's lock also serializes the next check across accounts); the site's stored bytes (`siteBytes`); insert the `pending` row (`upload_expires_at` = instruction expiry). Refusals roll everything back. Asking again while the reservation holds its place (same size) renews the instruction and isn't counted again. After the commit: the dropped rows' files are deleted and up to 10 expired reservations of any account are cleaned up, row and file |
+| Complete | `complete` | Ready → `200`. An expired reservation → removed, `404`. `head` the file: missing → `409 MODEL_UPLOAD_INCOMPLETE` (row kept); size ≠ declared → file and row deleted, `422 MODEL_SIZE_MISMATCH`; else `ready` |
+| Download | `download`, `openFallback` | Ready rows only. A presigned `GET` (15 min); then one transaction counts the size against the account's and the site's monthly download bytes and stores a fresh single-use ticket on the row. `fallbackUrl` = `/api/models/:id/content?ticket=…` (signed-in, same origin, `maxDuration` 300): an atomic `UPDATE … WHERE download_ticket = $ticket AND not expired RETURNING` clears the ticket and the file is streamed (streamed responses aren't held to the 4.5 MB limit); a newer download replaces an older ticket; not counted again |
+| Delete | `remove` | The file first, then the row (a storage failure keeps the row: `503`, try again); nothing to delete — or another account's id — is a `204` too. Not allowlist-gated |
+| Integrity | client | The server checks sizes only (it can't hash 200 MB in a function); the client verifies SHA-256 = id after every download. No storage path is derived from client input other than the validated hash |
+
+Limits (§16.1, `0` switches a kind off): 5 models and 400 MB per account, 900 MB for the site, 20
+uploads per account and 200 for the site per UTC month, 3 GB downloaded per account and 8 GB for the
+site per UTC month, and an optional allowlist (`MODEL_CLOUD_ALLOWED_EMAILS`). They stay below Vercel
+Hobby's included Blob amounts (1 GB-month storage, 2,000 advanced operations, 10 GB data transfer):
+past those, Vercel blocks the store for 30 days. Each upload costs one `PUT`, one `head` and, rarely,
+a delegation token; presigning costs nothing. Known gap: a presigned `GET` URL can be fetched more
+than once until it expires, while the budget counts one download — the allowlist keeps the library
+to chosen accounts when that matters. Account deletion (not offered in v1) must also delete
+`models/<user id>/` (`userModelsPrefix`); the rows cascade.
+
 ### 9.12 Pose from keypoints — `src/lib/pose-estimation/` *(implemented — S2; owner request 2026-11-30)*
 
 Turns 2D body keypoints (from the assistant's vision model today, possibly an on-device detector
@@ -2104,7 +2190,9 @@ sequenceDiagram
 ## 12. HTTP API *(implemented — M2b, S3)*
 
 All endpoints: JSON, Node.js runtime, session required (401 otherwise), ownership enforced (404 for
-workspaces that do not exist **or** belong to another user).
+workspaces that do not exist **or** belong to another user). Exceptions: the model file streams
+(`…/content`, `/api/model-storage`) send bytes, and the local storage adapter's signed links need no
+session.
 
 | Method & path | Body | Success | Errors |
 |---|---|---|---|
@@ -2122,6 +2210,13 @@ workspaces that do not exist **or** belong to another user).
 | `GET /api/assistant` | — | `200 { usage: AssistantUsage }` (today's counters) | 401, **403 `AI_REGION_UNAVAILABLE`**, **503 `AI_NOT_CONFIGURED`** |
 | `POST /api/assistant` | `{ message: string, image?: { dataUrl, width, height }, history?: { role, text }[], figure?: { name, locked? } }`; optional header `X-Artikin-AI-Key` (the user's own Gemini key) | `200 { route: "guide" \| "pose" \| "unsupported", reply, language, pose?: DetectedPose, warnings?: string[], usage: AssistantUsage }` (`unsupported` = the fixed refusal; E2E builds add `x-artikin-refusal`) | 400 (incl. `AI_USER_KEY_INVALID`), 401, 403 `AI_REGION_UNAVAILABLE`, 413, **429 `AI_QUOTA_REACHED`**, 502 `AI_PROVIDER_ERROR`, 503 `AI_NOT_CONFIGURED` / **`AI_BUSY`** (`details.ownKey` for the user's key), 504 `AI_TIMEOUT` |
 | `POST /api/assistant/key-check` | `{}` (JSON); header `X-Artikin-AI-Key` | `200 { ok: true, limited: boolean }` (Gemini listed its models with the key; `limited`: valid but rate-limited) | 400 `VALIDATION_ERROR` (no key) / `AI_USER_KEY_INVALID`, 401, 403 `AI_REGION_UNAVAILABLE`, **429 `AI_KEY_CHECK_LIMIT`** (10 per user and hour), 502 `AI_PROVIDER_ERROR`, 503 `AI_NOT_CONFIGURED` |
+| `GET /api/models` | — | `200 { enabled: true, models: CloudModel[], usage, limits }` (ready models, newest first) or `200 { enabled: false }` (no storage, or not allowlisted) | 401 |
+| `POST /api/models` | `{ id: sha256, name, format: "vrm" \| "glb", size }` | `200 { status: "ready", model }` (already there) or `201 { status: "upload", upload: { method: "PUT", url, headers, expiresAt } }` | 400, 401, **403 `MODEL_CLOUD_NOT_ALLOWED`**, **409 `MODEL_LIMIT_REACHED`** / **`MODEL_STORAGE_FULL`**, 413 (`field: "body"` or `"size"`), **429 `MODEL_UPLOAD_QUOTA_REACHED`**, 503 `MODEL_STORAGE_NOT_CONFIGURED` / `MODEL_STORAGE_UNAVAILABLE` |
+| `POST /api/models/:id/complete` | `{}` | `200 { model }` (also when already complete) | 401, 403, 404, **409 `MODEL_UPLOAD_INCOMPLETE`**, **422 `MODEL_SIZE_MISMATCH`**, 503 |
+| `GET /api/models/:id/download` | — | `200 { url, size, name, format, expiresAt, fallbackUrl }` | 401, 403 (`MODEL_CLOUD_NOT_ALLOWED`; `FORBIDDEN` cross-site), 404, **429 `MODEL_DOWNLOAD_QUOTA_REACHED`**, 503 |
+| `GET /api/models/:id/content?ticket=…` | — | `200` the file (`model/gltf-binary`, streamed) — once per download | 401, 403, 404 (expired or used ticket), 503 |
+| `DELETE /api/models/:id` | — | `204` (also when there is nothing to delete) | 401, 404 (malformed id), 503 |
+| `PUT` / `GET /api/model-storage?op=…&sig=…` | file bytes (`PUT`) | `200` — local adapter only (`MODEL_STORAGE=local`), signed links from the instructions above | 403 `FORBIDDEN` (tampered or expired), 404 (other configurations, missing file), 409 (already stored), 413 |
 
 - `WorkspaceSummary = { id, name, thumbnail, createdAt, updatedAt }`;
   `Workspace = WorkspaceSummary & { scene: SceneDocument }`. `thumbnail` is the **URL** of the preview
@@ -2130,9 +2225,12 @@ workspaces that do not exist **or** belong to another user).
   `data:` URL.
 - Error body: `{ "error": { "code": "WORKSPACE_LIMIT_REACHED", "message": "…", "details"?: {…} } }`.
   Codes: `UNAUTHORIZED`, `NOT_FOUND`, `VALIDATION_ERROR`, `PAYLOAD_TOO_LARGE`,
-  `WORKSPACE_LIMIT_REACHED`, `PRESET_LIMIT_REACHED`, `CONFLICT`, `INTERNAL`, and the assistant's
-  `AI_NOT_CONFIGURED`, `AI_REGION_UNAVAILABLE`, `AI_QUOTA_REACHED`, `AI_BUSY`, `AI_PROVIDER_ERROR`,
-  `AI_TIMEOUT`, `AI_USER_KEY_INVALID`, `AI_KEY_CHECK_LIMIT`.
+  `WORKSPACE_LIMIT_REACHED`, `PRESET_LIMIT_REACHED`, `CONFLICT`, `INTERNAL`, `FORBIDDEN`, the
+  assistant's `AI_NOT_CONFIGURED`, `AI_REGION_UNAVAILABLE`, `AI_QUOTA_REACHED`, `AI_BUSY`,
+  `AI_PROVIDER_ERROR`, `AI_TIMEOUT`, `AI_USER_KEY_INVALID`, `AI_KEY_CHECK_LIMIT`, and the model
+  library's `MODEL_LIMIT_REACHED`, `MODEL_STORAGE_FULL`, `MODEL_UPLOAD_QUOTA_REACHED`,
+  `MODEL_DOWNLOAD_QUOTA_REACHED`, `MODEL_CLOUD_NOT_ALLOWED`, `MODEL_STORAGE_NOT_CONFIGURED`,
+  `MODEL_STORAGE_UNAVAILABLE`, `MODEL_UPLOAD_INCOMPLETE`, `MODEL_SIZE_MISMATCH`.
 - Better Auth endpoints live under `/api/auth/*` (library-defined).
 
 **As implemented (M2b, S3)** — `src/app/api/workspaces/**` → `src/server/http.ts` →
@@ -2232,20 +2330,52 @@ browser client `src/features/assistant/api-client.ts` (`AssistantApiError`):
 - `429 AI_QUOTA_REACHED` → `details: { kind: "chat" | "pose", scope: "user" | "global", resetsAt }`;
   `503 AI_BUSY` → `details: { retryAfter }` (seconds).
 
+**As implemented (ADR-073, S3)** — the model cloud library: `src/app/api/models/**` and
+`src/app/api/model-storage/route.ts` → `src/server/model-cloud/` (§9.11); contract
+`src/lib/model-cloud/contract.ts` (`CloudModel = { id, name, format, size, createdAt }`, response
+schemas, `MODEL_CLOUD_ERROR_CODES`, `MODEL_CLOUD_DEFAULT_LIMITS`); S8's browser client validates
+every response with it:
+- `withSession()` (401), `Cache-Control: private, no-store`, the same error body, `maxDuration = 10`
+  (the fallback stream: 300). `POST` bodies must be `application/json` (also complete's `{}`) and
+  are capped at **4 KB before parsing** (`MODEL_CLOUD_MAX_REQUEST_BYTES`) → `413` `field: "body"`.
+- Order of checks: storage configured (`503 MODEL_STORAGE_NOT_CONFIGURED`) → allowlist (`403
+  MODEL_CLOUD_NOT_ALLOWED`; `GET /api/models` answers `{ enabled: false }` instead, so the editor
+  stays silent) → body (`400` with `details.issues`: `id` a SHA-256 hex digest, lowercased; `name`
+  1–80 characters without control characters; `format`; `size` a positive integer) → `size` over
+  200 MB → `413` `details: { field: "size", maxBytes, bytes }`. `DELETE` skips the allowlist.
+- `409 MODEL_LIMIT_REACHED` → `details: { kind: "count", limit, count }` or `{ kind: "bytes", limit,
+  used, size }` (uploads in progress included); `429 MODEL_UPLOAD_QUOTA_REACHED` /
+  `MODEL_DOWNLOAD_QUOTA_REACHED` → `details: { scope: "user" | "site", limit, resetsAt }` (the next
+  UTC month); `422 MODEL_SIZE_MISMATCH` → `details: { expected, actual }`. The quota and limit
+  messages are UI copy (sizes in MB/GB, the reset date, what to do, and that the model keeps working
+  on the device): the editor shows them as they are.
+- A malformed id → `404`; another account's model answers exactly like a missing one (`404 "Model
+  not found."`), and `DELETE` answers `204` for both, so nothing leaks.
+- `GET …/download` and `…/content` change state (budget, ticket), so they refuse a request whose
+  `Sec-Fetch-Site` is present and neither `same-origin` nor `none` (`403 FORBIDDEN`): another site
+  can't make a signed-in browser spend its budget with a link.
+- Upload `headers` depend on the storage: Vercel Blob's are the SDK's browser-upload headers (§9.11);
+  the local adapter's only `content-type: model/gltf-binary`. Uploads never overwrite a stored file.
+- E2E builds (`NEXT_PUBLIC_E2E=1`, never on Vercel) honour the request header
+  `x-artikin-test-model-cloud` (JSON, `src/lib/model-cloud/testing.ts`: `storage: "off"`,
+  `allowedEmails`, `limits`, shorter lifetimes, `pendingGraceSeconds`), so API tests reach every
+  limit and a site cap (`0`) without touching other tests' data; other builds ignore it.
+
 ## 13. Security
 
 | Topic | Measure |
 |---|---|
 | Passwords | Hashed by Better Auth (scrypt); length 8–128 (client and server). |
 | Sessions | DB-backed; HttpOnly, `SameSite=Lax`, `Path=/`; `Secure` + `__Secure-` prefix when `BETTER_AUTH_URL` is https (production); 30-day expiry with a daily sliding refresh; sign-out deletes the session row. A signed (HMAC) 5-minute cookie cache answers most checks without the database, so a revoked session can stay usable for up to 5 minutes (ADR-055). The JS-readable `artikin_auth=1` hint holds no data and is never trusted for authorization (ADR-056). |
-| CSRF / origins | Better Auth Origin/CSRF check (forced on, `trustedOrigins` + `BETTER_AUTH_TRUSTED_ORIGINS`); every workspace-API `POST`/`PATCH` must declare `Content-Type: application/json`, even without a body (400 otherwise — no cross-site form post gets through), plus `SameSite=Lax` cookies. |
+| CSRF / origins | Better Auth Origin/CSRF check (forced on, `trustedOrigins` + `BETTER_AUTH_TRUSTED_ORIGINS`); every workspace-API `POST`/`PATCH` must declare `Content-Type: application/json`, even without a body (400 otherwise — no cross-site form post gets through), plus `SameSite=Lax` cookies; state-changing `GET`s of the model library also require `Sec-Fetch-Site: same-origin` when the browser sends it (403 otherwise). |
 | Authorization | Every workspace query filters by `user_id`; non-owned and malformed ids → identical 404 (no existence leak); every handler is wrapped by `withSession` (401), every page calls `requireSession()`. OAuth account linking is off (ADR-041). |
 | Validation | zod at every boundary (API bodies, auth forms, Better Auth profile hooks); 640 KB body cap before parsing; scene ≤ 256 KB (normalized, ROM-clamped), thumbnail ≤ 300 KB and a real PNG/JPEG/WebP data URL, names ≤ 60; open-redirect-safe `callbackUrl` (re-checked after URL normalization). |
 | Rate limiting | Better Auth built-in for `/api/auth/*` with database storage, on in production (default rules: 100 / 10 s, sign-in/sign-up 3 / 10 s per IP). Client IP from Vercel's `x-vercel-forwarded-for` / `x-real-ip` on Vercel, a single-address `X-Forwarded-For` elsewhere (ADR-042). No workspace-API throttle in v1. |
 | Logs | No personal data or secrets: API 500s and Better Auth log method/path, a request id and error class names + SQLSTATE only (`describeErrorForLog`); the opt-in DB query log (`DB_LOG_QUERIES=1`) prints SQL text without parameters. The assistant logs `provider:model`, failure kind and HTTP status only — never messages, photos, replies or keys. |
 | AI assistant | Provider keys stay on the server (never in a response, page or bundle); signed-in users only, daily quotas per user and site (§9.13); photos must be real JPEG/PNG/WebP data (magic bytes, header size); model output is validated with zod and rendered as text (no HTML, no links); a custom provider URL must be `https://` (plain `http://` only on localhost); the free tiers' region rule is enforced from Vercel's country header. |
+| Model library (ADR-073) | A **private** Vercel Blob store: files are reachable only through short-lived presigned URLs (uploads 30 min, downloads 15 min) minted for the owner of the row; each URL is signed for one pathname, operation and expiry, uploads also for the declared size cap and `model/gltf-binary`, and never overwrite; the store-wide delegation tokens' signing secrets never leave the server, and the SDK is server-only (absent from every client chunk). Storage keys are `models/<session user id>/<validated SHA-256>.glb` — no client input shapes a path. Sizes are checked at completion; the client verifies the SHA-256. Quotas per account and site (§9.11), an optional email allowlist, signed-in users only, the same 404 for another account's model; side-effecting `GET`s refuse cross-site requests (`Sec-Fetch-Site`); fallback tickets are random, single-use and expire with the URL. The local adapter (development and E2E only, never on Vercel) checks an HMAC signature (`timingSafeEqual`) and its expiry on every request. Files and their names are never logged; provider errors are logged as class names. |
 | Headers | `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, `X-Frame-Options: DENY`, CSP `frame-ancestors 'none'`, `Permissions-Policy: camera=(), microphone=(), geolocation=()`; production builds add `Strict-Transport-Security: max-age=63072000; includeSubDomains` (ADR-049; not sent by `next dev`, ignored by browsers on plain HTTP); no `X-Powered-By`; API responses `Cache-Control: private, no-store`. Full CSP with nonces is P2. |
-| Secrets | `BETTER_AUTH_SECRET` (≥ 32 random bytes), OAuth secrets and AI provider keys only in env; `.env.local` is git-ignored; `.env.example` contains placeholders only. |
+| Secrets | `BETTER_AUTH_SECRET` (≥ 32 random bytes), OAuth secrets and AI provider keys only in env; Vercel Blob credentials come from the platform (OIDC with `BLOB_STORE_ID`, or `BLOB_READ_WRITE_TOKEN`), never from a file or a response; `.env.local` is git-ignored; `.env.example` contains placeholders only. |
 | Dependencies | `npm audit` reviewed at the release gate. |
 
 ## 14. Performance budget
@@ -2430,6 +2560,14 @@ Implementation notes (M1):
 | `AI_USER_KEY_DAILY_CHAT_LIMIT` / `AI_USER_KEY_DAILY_POSE_LIMIT` | No | `200` / `50` | Messages / photo readings per user and UTC day **with the user's own Gemini key** (they never use the free counters; this cap only protects the site's functions) |
 | `AI_GEMINI_BASE_URL` | No | Gemini's OpenAI-compatible URL | Points the Gemini provider (site and own keys) elsewhere; `https://`, plain `http://` only on localhost (the E2E mock) |
 | `AI_REGION_RESTRICTION` | No | `on` | `on` refuses assistant requests from the EEA, Switzerland and the UK (free-tier terms; `x-vercel-ip-country`, trusted only when `VERCEL=1`); `off` only with paid keys |
+| `MODEL_STORAGE` | No | `auto` | Model library storage (ADR-073, §9.11): `auto` = Vercel Blob when a store is connected and the app runs on Vercel (production build), else the library is off; `local` = files under `MODEL_STORAGE_DIR` (development and E2E; ignored on Vercel); `off` |
+| `BLOB_STORE_ID` / `BLOB_READ_WRITE_TOKEN` | No | — | **Set by Vercel** when the owner connects a Blob store to the project (OIDC with `BLOB_STORE_ID`, or a read-write token); never set them by hand or locally |
+| `MODEL_STORAGE_DIR` | No | `.data/model-blobs` | Directory of the local adapter (git-ignored) |
+| `MODEL_CLOUD_ALLOWED_EMAILS` | No | — (every signed-in user) | Comma-separated emails that may keep models in their account (case-insensitive); others see no account copy. Emails aren't verified: register the account before listing it |
+| `MODEL_CLOUD_USER_MODEL_LIMIT` / `MODEL_CLOUD_USER_STORAGE_MB` | No | `5` / `400` | Models and megabytes (binary, like the 200 MB file limit) per account, uploads in progress included (`0` switches it off) |
+| `MODEL_CLOUD_SITE_STORAGE_MB` | No | `900` | Megabytes stored for the whole site (Hobby includes 1 GB-month) |
+| `MODEL_CLOUD_USER_MONTHLY_UPLOAD_LIMIT` / `MODEL_CLOUD_SITE_MONTHLY_UPLOAD_LIMIT` | No | `20` / `200` | Uploads started per account / for the site per UTC month (Hobby includes 2,000 advanced operations a month) |
+| `MODEL_CLOUD_USER_MONTHLY_DOWNLOAD_MB` / `MODEL_CLOUD_SITE_MONTHLY_DOWNLOAD_MB` | No | `3072` / `8192` | Megabytes downloaded per account / for the site per UTC month (Hobby includes 10 GB of Blob data transfer) |
 | `DB_LOG_QUERIES` | No | — | `1` logs every query's SQL text (never parameters) as `[db] …` — counting queries per request locally (§6.5) |
 | `NEXT_DIST_DIR` | No (agents) | `.next` | Per-agent build directory so several dev servers can run in one folder |
 | `NEXT_TELEMETRY_DISABLED` | No | `1` (set by the npm scripts and `next.config.ts`) | Keeps Next.js telemetry off |
@@ -2465,6 +2603,14 @@ usage: README → "Free hosting (Vercel Hobby + Neon Free)". In short:
    bundles (ADR-048…050). Preview builds stop at `db:migrate` without a Preview database — on
    purpose, previews never migrate production; skip them with the Ignored Build Step "Only build
    production".
+6. Optional — **the model library** (ADR-073, §9.11): Vercel → the project → **Storage** → Create →
+   **Blob**, access **Private**, region Singapore (`sin1`) when offered; connect it to the artikin
+   project for **Production** with the default variable prefix `BLOB` (Vercel then provides
+   `BLOB_STORE_ID` and the functions' OIDC token, or `BLOB_READ_WRITE_TOKEN`). Optionally set
+   `MODEL_CLOUD_ALLOWED_EMAILS`, then redeploy. Without a store the library is simply off. The first
+   real upload is the live check of the direct browser `PUT` (its CORS answer can't be tested
+   without the real store): if it is refused, the import still works locally and the editor says
+   the upload failed — see README → "Free hosting" for what to check.
 
 ```mermaid
 flowchart TB
@@ -2477,6 +2623,8 @@ flowchart TB
   nb --> cdn["Vercel CDN<br/>prerendered pages + assets"]
   nb --> fns["Node.js functions<br/>sin1 · Singapore"]
   fns -->|"pooled, max 1 connection per instance"| neon
+  fns -->|"presigned URLs · head · delete<br/>OIDC · optional"| blob[("Vercel Blob · private store<br/>model files · Hobby")]
+  browser(["Signed-in browser"]) -.->|"model file bytes<br/>presigned PUT / GET"| blob
 ```
 
 ## 17. Decision log (ADR)
@@ -2555,3 +2703,4 @@ flowchart TB
 | 070 | **Orchestration: a fixed router in plain TypeScript, no agent framework** (the owner asked whether LangGraph or another architecture is used): `service.ts` calls the pre-filter, one supervisor call and at most one specialist agent, each an ordinary function with a deadline; no LangGraph, LangChain or Vercel AI SDK | The flow is a single deterministic hop without tool calls, loops, shared state or memory, which a graph runtime would add nothing to; a framework would add dependencies, bundle size and cold starts to Vercel functions and hide the request path the guardrails must control, while plain `fetch` works with every OpenAI-compatible provider and is trivial to mock. Revisit when the assistant needs multi-step tool use (e.g. editing the scene itself), memory across conversations or human-in-the-loop approvals | Accepted (S5; supervisor) |
 | 071 | **Users' own Gemini key** (owner request 2026-11-30: "when the free quota runs out, users can enter their own Gemini key"): the key travels only in the `X-Artikin-AI-Key` request header and is used for that request's Gemini calls alone — never stored, logged or returned; only the configured chains' Gemini models run, with that key, never a site key; own-key requests skip the free counters and count against a separate per-user daily cap (`own-key:user:<id>`); a server-side key check lists Gemini's models with the key before the browser saves it (10 per user and hour); the browser keeps it in memory/`sessionStorage`, or `localStorage` only on request, and forgets it on **Remove key** and sign-out | The free quota is shared by every user of the site, so letting users bring their own quota keeps the assistant useful without raising the site's costs or limits. A header per request means the server holds no secret of the user's (no database, cookie or cache to leak, rotate or delete); restricting the request to Gemini models keeps the user's key with the provider they signed up for and the site's keys out of reach; the separate cap still protects the Vercel functions. Checking with a model list costs the user nothing and catches typos before a message fails; the hourly limit keeps the check from being a key-testing oracle. Session storage by default limits exposure on shared devices. The same guardrails and region gate apply to every request | Accepted (S5; owner request via the supervisor) |
 | 072 | **Humanoid bones of plain GLB rigs by naming convention** (owner question 2026-12-02: a GLB failed with all 15 required bones "missing"; low-risk part assigned by the supervisor): nine conventions described by their patterns (`lib/model-import/name-conventions.ts`) each read every node name; numbered chains (`spine_01…05`, `Bip001 Spine…`, `DEF-spine.00N` from the hips), finger numbering from 0 or 1 and the meaning of "Leg" are decided per file; an exporter suffix (`_01`, `.001`) is stripped only after the name as written fails, and `.L.001` deform segments never; skin joints beat same-named other nodes; the first convention, in a fixed order from specific to generic, that names all 15 required bones wins, else the best partial one feeds the error. Errors split into `NO_SKELETON` (no skin joints) and `UNSUPPORTED_RIG`, which quotes the bone count, up to 8 of the file's bone names and the missing bones, with neutral fix-it copy (rename to common humanoid names, or export a VRM with a humanoid mapping) | Only exact Mixamo-style names mapped, so rigs from most other tools failed with every bone missing and no hint why. Reading the whole file per convention keeps each convention's numbers meaningful (`spine_01` is a chain link there, an exporter suffix elsewhere) and lets "Leg", `足` and thumb numbers be decided from their neighbours; requiring every word of a name to be known keeps twist, IK, helper and control nodes out without a fragile deny-list; the fixed order makes the choice deterministic, and the 15-bone requirement keeps a partial match in one convention from hiding a complete one in another. Inferring bones from the hierarchy was left out (not robust without the user confirming it; a manual mapping step is the follow-up). Mixamo and VRM mappings are unchanged | Accepted (S8) |
+| 073 | **Model cloud library: a private, per-account copy of imported models** (owner request 2026-12-02: "wherever I import a model, it must show when I open the workspace on another device"; amends ADR-052's "never uploaded"): signed-in users may keep an opt-in copy of an imported file in a **private** Vercel Blob store at `models/<user id>/<sha256>.glb`; scenes keep the same `model { source: "local", id, … }` reference (no schema bump), ADR-052's no-thumbnail rule stays and guests can't sync. The bytes go straight between the browser and the store through presigned URLs minted by the server from cached store-wide delegation tokens (one `PUT` per file up to 200 MB, capped at the declared size, never overwriting; `GET` valid 15 min), described by a provider-neutral contract (`{ method, url, headers, expiresAt }`); the server only checks sizes (the client verifies SHA-256 = id) and keeps `user_model` plus monthly `model_usage` counters: 5 models and 400 MB per account, 900 MB for the site, 20 / 200 uploads and 3 / 8 GB of downloads per month, an optional email allowlist, `0` switches a kind off. A single-use ticket lets a download fall back once to a stream through a function. A local adapter (signed same-origin links) serves development and E2E; `MODEL_STORAGE=auto` uses Blob only in a production build on Vercel, so no other path loads the SDK | The owner wants imported models to follow the account. Vercel Functions take at most 4.5 MB per request, so files must bypass them; Blob comes with the existing Hobby plan (no new account, the owner only connects a store), and private access keeps files reachable only through URLs minted for their owner. The caps sit below Hobby's included 1 GB-month of storage, 2,000 advanced operations and 10 GB of transfer, because exceeding them blocks the store for 30 days; one `PUT` per file avoids multipart parts each counting as an operation, and cached delegation tokens make presigning free. The content hash keeps one file per account and model and lets the client verify what it downloaded. Risks: the CORS answers of a private store to direct browser `PUT`/`GET` can't be verified without the real store: `GET` has the fallback stream, `PUT` has none, so the owner's first real upload is the live check (a refused upload leaves the local import working and the editor reports it). The SDK shows no single-request cap below 200 MB (its README: client uploads up to 5 TB), but the service's real limit is unverified. A presigned `GET` can be fetched more than once until it expires while the budget counts one download; the allowlist limits who can do that | Accepted (S3 server, S8 client; supervisor) |

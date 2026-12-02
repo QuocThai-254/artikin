@@ -19,3 +19,9 @@ erDiagram
     text kind PK "chat or pose"
     integer count "conditional upsert"
   }
+  model_usage {
+    text scope PK "user:<id> or global"
+    date month PK "first day, UTC"
+    text kind PK "uploads or download_bytes"
+    bigint amount "conditional upsert"
+  }

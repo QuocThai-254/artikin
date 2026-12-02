@@ -26,7 +26,7 @@ const DIAGRAMS = [
   ["02-module-dependencies", "Module dependencies"],
   ["03-request-routing", "Request routing"],
   ["04-data-model", "Data model"],
-  ["05-standalone-tables", "Standalone tables (auth, assistant usage)"],
+  ["05-standalone-tables", "Standalone tables (auth, assistant and model library usage)"],
   ["06-sign-in-flow", "Sign-in and session check"],
   ["07-editor-architecture", "Editor architecture"],
   ["08-interaction-states", "Editor interaction states"],

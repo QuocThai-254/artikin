@@ -1,6 +1,7 @@
 erDiagram
   user ||--o{ workspace : "owns (max 5)"
   user ||--o{ figure_preset : "owns (max 50)"
+  user ||--o{ user_model : "keeps (max 5)"
   user ||--o{ session : "signs in with"
   user ||--o{ account : "authenticates via"
   user {
@@ -30,6 +31,19 @@ erDiagram
     integer data_version
     timestamptz created_at "ms precision"
     timestamptz updated_at "ms precision"
+  }
+  user_model {
+    text user_id PK, FK "on delete cascade"
+    text id PK "SHA-256 of the file"
+    varchar name "1-80 characters"
+    text format "vrm or glb"
+    bigint size_bytes
+    text storage_key "models/user/id.glb"
+    text status "pending or ready"
+    timestamptz upload_expires_at
+    text download_ticket "single use"
+    timestamptz created_at
+    timestamptz updated_at
   }
   session {
     text id PK

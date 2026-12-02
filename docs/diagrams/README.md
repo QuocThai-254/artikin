@@ -12,7 +12,7 @@ source of truth (GitHub also renders those diagrams inline). Each diagram has it
 | 02 | Module dependencies | [3. Repository layout & module dependencies](../ARCHITECTURE.md#3-repository-layout--module-dependencies) | [PNG](02-module-dependencies.png) · [SVG](02-module-dependencies.svg) · [Mermaid](02-module-dependencies.mmd) |
 | 03 | Request routing | [4. Runtime boundaries & rendering strategy](../ARCHITECTURE.md#4-runtime-boundaries--rendering-strategy) | [PNG](03-request-routing.png) · [SVG](03-request-routing.svg) · [Mermaid](03-request-routing.mmd) |
 | 04 | Data model | [5. Data model](../ARCHITECTURE.md#5-data-model) | [PNG](04-data-model.png) · [SVG](04-data-model.svg) · [Mermaid](04-data-model.mmd) |
-| 05 | Standalone tables (auth, assistant usage) | [5. Data model](../ARCHITECTURE.md#5-data-model) | [PNG](05-standalone-tables.png) · [SVG](05-standalone-tables.svg) · [Mermaid](05-standalone-tables.mmd) |
+| 05 | Standalone tables (auth, assistant and model library usage) | [5. Data model](../ARCHITECTURE.md#5-data-model) | [PNG](05-standalone-tables.png) · [SVG](05-standalone-tables.svg) · [Mermaid](05-standalone-tables.mmd) |
 | 06 | Sign-in and session check | [7. Authentication (Better Auth)](../ARCHITECTURE.md#7-authentication-better-auth) | [PNG](06-sign-in-flow.png) · [SVG](06-sign-in-flow.svg) · [Mermaid](06-sign-in-flow.mmd) |
 | 07 | Editor architecture | [9. 3D editor engine](../ARCHITECTURE.md#9-3d-editor-engine) | [PNG](07-editor-architecture.png) · [SVG](07-editor-architecture.svg) · [Mermaid](07-editor-architecture.mmd) |
 | 08 | Editor interaction states | [9.5 Interaction model](../ARCHITECTURE.md#95-interaction-model-implemented) | [PNG](08-interaction-states.png) · [SVG](08-interaction-states.svg) · [Mermaid](08-interaction-states.mmd) |
@@ -45,9 +45,9 @@ node scripts/render-diagrams.mjs --mermaid <scratch folder>/node_modules/mermaid
 
 ![Data model](04-data-model.png)
 
-## 05 · Standalone tables (auth, assistant usage)
+## 05 · Standalone tables (auth, assistant and model library usage)
 
-![Standalone tables (auth, assistant usage)](05-standalone-tables.png)
+![Standalone tables (auth, assistant and model library usage)](05-standalone-tables.png)
 
 ## 06 · Sign-in and session check
 

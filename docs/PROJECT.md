@@ -727,14 +727,24 @@ Shortcuts are disabled while typing in inputs.
   appear in code, assets, preset names or marketing. The owner's wish for "a character like Eren
   at different ages or Levi" is satisfied with **generic age/build presets** (§8.1) that artists can
   use to draw their own interpretations.
-- Future user-imported avatars (roadmap: VRM) are private to the uploading user, never shared or
-  showcased, and the user is responsible for having the rights to them.
+- User-imported models (v1.1) are private to the user who imports them: kept on their device and —
+  only if they choose it — as a private copy in their own account (ADR-073) that no one else can
+  download. They are never shared, listed or showcased. The user is responsible for having the rights
+  to them; the owner removes a stored file on request.
 
 ## 16. Privacy & data handling
 
 - Stored personal data: name, email, password hash, OAuth account links, session records (incl. IP
   address and user agent, as recorded by the auth library), the user's workspaces and their personal
-  figure presets (body, proportion, material and pose values — no images, no model files).
+  figure presets (body, proportion, material and pose values — no images, no model files), and, only
+  for users who choose it, private copies of the model files they import (below).
+- Model library (ADR-073, optional): a model file the user chooses to keep in their account is stored
+  in a **private** Vercel Blob store under `models/<user id>/<SHA-256>.glb`, with its file name,
+  format, size and dates in `user_model`, plus monthly counters (`model_usage`: uploads and
+  downloaded bytes). Only that account can download it, through links that expire after 15 minutes;
+  files are never shared, listed or shown to anyone else, and no picture of a model is stored. Users
+  delete their copies in *Saved models*; the owner removes files on request. Deleting an account must
+  also delete its folder `models/<user id>/` (the rows go with the account).
 - No advertising or third-party tracking cookies in v1; only the essential session cookie.
 - AI assistant (F16, optional): a message, up to 6 earlier turns, the selected figure's name and lock
   state and an attached photo — downscaled to ≤ 1,280 px and re-encoded as JPEG in the browser, which
@@ -746,8 +756,8 @@ Shortcuts are disabled while typing in inputs.
 - On free AI tiers the provider may have people review inputs and outputs and use them to improve its
   products: the panel says so before the first message and asks users not to send personal or
   sensitive information and to avoid identifiable people in photos (crop or blur faces).
-- Account deletion (cascade-deletes workspaces and presets) is P2; until then the owner can delete on
-  request.
+- Account deletion (cascade-deletes workspaces, presets and model library rows; the account's model
+  files must be deleted with it) is P2; until then the owner can delete on request.
 
 ## 17. Assumptions & decisions taken during planning
 
@@ -767,13 +777,14 @@ Shortcuts are disabled while typing in inputs.
 | A12 | Faces | Owner request (2026-11-27): "add a nose and eye sockets to the mannequin" and "also add lips; each existing model gets its own style of eye sockets, nose and mouth, for male and female models". Every body preset now has a generic sculpted face style (§8.1, ARCHITECTURE ADR-061): real relief geometry, neutral expression, eyes and mouth closed. Expressions, hair and clothing stay out of scope (§3.2); no character likeness (§15). |
 | A13 | My presets (F15) | Owner feature of 2026-11-27, decisions by the supervisor: presets are stored per **account** in the database (every workspace and device), up to 50 per user (configurable); a preset always holds the body (base body preset, full proportions, material) and optionally the pose and hands; imported models, figure names, placement, heading, visibility and locks are never saved; the document is versioned (`version: 1`); the list loads on first need, saves are never automatic; no sharing, import/export or stored thumbnails. |
 | A14 | AI assistant (F16) | Owner request of 2026-11-30 (a supervisor model routes each question: usage questions to a small model answering from a user guide, a photo with a pose to a multimodal model that reads the coordinates and builds the pose), decisions by the supervisor: OpenAI-compatible providers over plain `fetch` — Google Gemini first, OpenRouter and Groq as optional fallbacks, or any custom endpoint — with model chains that fall back on rate limits, outages and timeouts; sign-in required; daily quotas per user and for the site; nothing stored but the counters; the free tiers' region rule (EEA, Switzerland and UK refused while `AI_REGION_RESTRICTION=on`); a one-time disclosure before the first message; photos downscaled and re-encoded in the browser; the keypoints are fitted to the figure in the browser (S2's fitter). The owner creates the keys with personal accounts; agents never sign up anywhere or call a provider (tests use a local mock). Guardrail (owner request 2026-11-30): only usage questions and photo → pose; everything else, including any attempt to override the assistant's instructions, gets a fixed refusal — a rule-based pre-filter before any AI call, a strict supervisor that fails closed, and checks on the agents' answers (ARCH §9.13, ADR-069). The flow is a fixed router in plain TypeScript without an agent framework such as LangGraph (ADR-070). Own Gemini key (owner request 2026-11-30): when the free quota runs out, users can enter their own Gemini key, kept in their browser and sent only as a request header, used for Gemini models only and never stored by Artikin (ADR-071). |
+| A15 | Model library (ADR-073) | Owner request of 2026-12-02 ("wherever I import a model, it must show when I open the workspace on another device"), decisions by the supervisor: an opt-in private copy per account in a **private Vercel Blob store** the owner connects (part of the Hobby plan); the browser uploads and downloads the file directly through short-lived signed links, the server only checks sizes and keeps quotas (5 models and 400 MB per account, 900 MB for the site, monthly upload and download budgets below Hobby's included amounts) and an optional email allowlist; scenes keep the same model reference; no thumbnails of models; guests can't sync. Agents never call the real store: development and tests use a local adapter. |
 
 ## 18. Roadmap & out of scope
 
 | Version | Items |
 |---|---|
 | **v1 (this build)** | F1–F14 (P0 + P1); F15 My presets added on the owner's request (2026-11-27); F16 AI assistant (owner request 2026-11-30; optional, needs an AI key from the owner). |
-| v1.1 | **Import your own model (VRM 1.0/0.x, or a GLB whose humanoid bones use a common naming convention — nine recognised since 2026-12-02, ADR-072 —, with clear errors for files without a skeleton or with unknown bone names; files up to 200 MB, owner request 2026-11-30 — 50 MB before)** — mapped through the VRM humanoid bones (1:1 with Artikin's bone names) so ROM limits, IK, lights and lock keep working; files stay **local to the browser** (IndexedDB), never uploaded or shared; the user must own the rights (e.g. models made with VRoid Studio or licensed by their author) — planned as the compliant answer to the owner's wish for character-like models (owner may redirect). Also: lighting presets; spot/sun lights; ROM profile *Flexible*; chibi preset; save custom poses per user (done early: F15 My presets saves body and pose); read-only share links; Vietnamese UI; password reset & email verification (email provider such as Resend); account deletion; optional original anime/tokusatsu-style accessory kit (generic hair, cloak, armor — no copied designs). |
+| v1.1 | **Import your own model (VRM 1.0/0.x, or a GLB whose humanoid bones use a common naming convention — nine recognised since 2026-12-02, ADR-072 —, with clear errors for files without a skeleton or with unknown bone names; files up to 200 MB, owner request 2026-11-30 — 50 MB before)** — mapped through the VRM humanoid bones (1:1 with Artikin's bone names) so ROM limits, IK, lights and lock keep working; files stay **in the browser** (IndexedDB) and, only if the signed-in user chooses it, as a **private copy in their account** so the model opens on their other devices (owner request 2026-12-02, ADR-073: private Vercel Blob store, per-account quotas) — never shared; the user must own the rights (e.g. models made with VRoid Studio or licensed by their author) — planned as the compliant answer to the owner's wish for character-like models (owner may redirect). Also: lighting presets; spot/sun lights; ROM profile *Flexible*; chibi preset; save custom poses per user (done early: F15 My presets saves body and pose); read-only share links; Vietnamese UI; password reset & email verification (email provider such as Resend); account deletion; optional original anime/tokusatsu-style accessory kit (generic hair, cloak, armor — no copied designs). |
 | v2 | Props (chair, box, stick/sword); reference-image overlay; perspective/grid overlays for drawing; depth/normal/line-art export; mobile touch posing; collaboration. |
 
 Out of scope for all planned versions: distributing copyrighted character models.

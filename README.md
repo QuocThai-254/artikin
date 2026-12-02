@@ -155,8 +155,8 @@ into the dashboard's *Find* box).
 in [`vercel.json`](vercel.json)) next to a Neon Postgres database in AWS Singapore
 (`aws-ap-southeast-1`) — the regions closest to Vietnam, and the same region for both keeps every
 database query short. The landing page, the sign-in/sign-up pages and the guest editor are static
-files on Vercel's CDN; only the dashboard, the cloud editor, auth and the workspace API run
-functions and use the database. Technical details: [docs/ARCHITECTURE.md §16](docs/ARCHITECTURE.md).
+files on Vercel's CDN; only the dashboard, the cloud editor, auth, the workspace API and the optional
+model library run functions and use the database. Technical details: [docs/ARCHITECTURE.md §16](docs/ARCHITECTURE.md).
 
 ### Step by step
 
@@ -196,6 +196,7 @@ functions and use the database. Technical details: [docs/ARCHITECTURE.md §16](d
    | `MAX_WORKSPACES_PER_USER` | Optional (default `5`) |
    | `MAX_PRESETS_PER_USER` | Optional (default `50`) — personal figure presets ("My presets") per account |
    | `GEMINI_API_KEY` (and the other `AI_*` variables) | Optional AI assistant — see [AI assistant (optional)](#ai-assistant-optional); mark keys *Sensitive* |
+   | `MODEL_CLOUD_ALLOWED_EMAILS` (and the other `MODEL_CLOUD_*` variables) | Optional model library — see [Model library](#model-library-private-copies-of-imported-models-optional); `BLOB_*` variables come from connecting the store, never type them |
    | `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET`, `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | Optional OAuth sign-in; callback URLs `<BETTER_AUTH_URL>/api/auth/callback/github` and `…/google`. Accounts are never linked automatically: an address registered with a password keeps signing in with the password (ADR-041) |
 
    Never set `PGLITE_DATA_DIR`, `NEXT_DIST_DIR`, `DB_LOG_QUERIES` or `NEXT_PUBLIC_E2E` on Vercel — they
@@ -247,11 +248,58 @@ preview must never migrate the production database. Work on `main`, or turn prev
 saves build time. Previews that need sign-in would need their own Neon branch (it spends the same
 compute hours) and their URLs in `BETTER_AUTH_TRUSTED_ORIGINS`.
 
+### Model library: private copies of imported models (optional)
+
+Signed-in users can keep a **private copy** of the VRM/GLB models they import in their account, so
+a workspace shows the same model on every device ([ADR-073](docs/ARCHITECTURE.md), §9.11). The files
+go to a **private Vercel Blob store** — part of the Hobby plan, no new account — straight from the
+browser; only the account that uploaded a file can download it. Without a store the feature is off
+and invisible: models stay on the device they were imported on, as before. Menu names below couldn't
+be checked yet; look for the bold terms (or type them into the dashboard's *Find* box).
+
+1. **Create the store:** Vercel project → **Storage** → *Create* → **Blob** → access **Private**;
+   region **Singapore** (`sin1`, next to the functions) if a region is offered.
+2. **Connect it** to the artikin project for the **Production** environment. If the dialog offers an
+   environment-variable prefix, keep the default `BLOB`. Afterwards *Environment Variables* lists
+   **`BLOB_STORE_ID`** (Vercel's OIDC gives the functions access) or **`BLOB_READ_WRITE_TOKEN`** —
+   either works; never copy them into `.env.local`.
+3. **Optional allowlist:** set `MODEL_CLOUD_ALLOWED_EMAILS` to the emails that may use it (comma-
+   separated, e.g. only your own). Register those accounts first — emails aren't verified. Other
+   limits: the `MODEL_CLOUD_*` variables in [ARCHITECTURE §16.1](docs/ARCHITECTURE.md).
+4. **Redeploy.**
+5. **Live check — the first real upload:** the browser uploads directly to the store, and whether
+   the store accepts that cross-origin `PUT` can only be checked with the real store. Sign in on the
+   deployed site, import a small model with *Keep a private copy in my account* ticked, wait until the
+   figure panel says the copy is in your account, then open the same workspace in another browser:
+   the model should download and appear. If the upload fails, the import still works on that device
+   and the editor says the upload failed; open the browser's developer tools → *Network*, find the
+   failed `PUT` and note its error (e.g. a CORS message) for a fix. Until then, set `MODEL_STORAGE=off`
+   and redeploy to hide the feature. If every request answers "Artikin's model storage isn't
+   responding", check that the project's **OIDC federation** is on (search *OIDC* in the project
+   settings) or connect the store with a read-write token.
+
+| Limit (environment variable) | Default | When it is reached |
+|---|---|---|
+| Models per account (`MODEL_CLOUD_USER_MODEL_LIMIT`) | 5 | The editor asks to delete one in *Saved models*; the new model still works on its device |
+| Storage per account (`MODEL_CLOUD_USER_STORAGE_MB`) / per file | 400 MB / 200 MB | Same |
+| Storage for the whole site (`MODEL_CLOUD_SITE_STORAGE_MB`) | 900 MB | "Artikin's model storage is full right now": models stay on their devices |
+| Uploads per account / for the site per UTC month (`…_MONTHLY_UPLOAD_LIMIT`) | 20 / 200 | No more copies until the 1st of next month (the message names the date) |
+| Downloads per account / for the site per UTC month (`…_MONTHLY_DOWNLOAD_MB`) | 3 GB / 8 GB | Other devices can't download until the 1st; importing the file there still works |
+
+`0` switches a kind off. The site caps stay below what Hobby includes for Blob — **1 GB-month of
+storage, 2,000 advanced operations (an upload costs about two) and 10 GB of data transfer a month** —
+because past those Vercel **blocks the store for 30 days**: no uploads or downloads (local imports keep
+working). Watch it under **Usage** → Blob, and browse the files in the store (`models/<user id>/`).
+A model downloaded with a link can be fetched again until the link expires (15 minutes), so the
+allowlist is the way to keep the library to people you trust. **On request**, remove a person's
+files: they can delete them in *Saved models*; for a deleted account, delete the `user` row in Neon
+(their rows go with it) and the folder `models/<user id>/` in the store.
+
 ### Free-plan limits (November 2026)
 
 | Vercel Hobby, per month | Limit | Used in Artikin by |
 |---|---|---|
-| Function invocations | 1,000,000 | each request to the dashboard, cloud editor, auth, workspace and preset API (autosaves included; presets are listed once per editor session when first needed and saved only on request) and each assistant message; static pages use none |
+| Function invocations | 1,000,000 | each request to the dashboard, cloud editor, auth, workspace and preset API (autosaves included; presets are listed once per editor session when first needed and saved only on request), each assistant message and each model library request (the file bytes themselves bypass the functions); static pages use none |
 | Active CPU | 4 CPU-hours | the same functions |
 | Fast data transfer | 100 GB | everything downloaded from Vercel (pages, scripts, the 3D editor) |
 | Edge (CDN) requests | 1,000,000 | every file request, static ones included |
