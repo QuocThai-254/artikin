@@ -2,16 +2,20 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { crc32, deflateSync } from "node:zlib";
 
+import { test } from "@playwright/test";
+
 import type { ArtikinApi } from "../fixtures/api-client";
+import { RUNTIME } from "../fixtures/runtime";
 
 import { PROJECT_ROOT } from "./project-files";
 
 /**
  * Helpers of the AI assistant specs (PROJECT F16, TEST_PLAN §4.24). The specs never reach a real
- * AI provider: they run against a server built and started with the local mock provider
- * (`node tests/e2e/mock-llm/server.mjs`, see TEST_PLAN §4.24 for the environment). Without an AI
- * provider the assistant answers `503 AI_NOT_CONFIGURED` and these specs skip themselves, except
- * the "not configured" checks.
+ * AI provider. Every spec that needs one runs only with the explicit opt-in `E2E_AI_MOCK=1`
+ * (`requireMockProvider`, `skipUnlessMockProvider`). The opt-in says the server under test was built
+ * and started with the local mock provider (`node tests/e2e/mock-llm/server.mjs`, environment in
+ * TEST_PLAN §4.24). Without it those specs skip. The "not configured" checks run without it (AST-01
+ * always, AST-16 on a server without a provider).
  */
 
 /** Whether the server under test has an AI provider (asked with a signed-in API client). */
@@ -23,8 +27,52 @@ export async function assistantConfigured(api: ArtikinApi): Promise<boolean> {
   throw new Error(`GET /api/assistant answered ${response.status()}`);
 }
 
-export const NOT_CONFIGURED_REASON =
-  "Needs a server built and started with the mock AI provider (TEST_PLAN §4.24: AI_CUSTOM_BASE_URL=http://localhost:3015/v1 …)";
+/** Opt-in for the specs that need an AI provider: `E2E_AI_MOCK=1` (CMP-13). */
+export const MOCK_PROVIDER_OPT_IN = "E2E_AI_MOCK";
+
+/** The owner's own server (`npm run start -- -p 3000`, docs/handoff/README.md) has the real AI key. */
+const OWNER_SERVER_PORT = "3000";
+
+export const MOCK_PROVIDER_REASON =
+  "Needs E2E_AI_MOCK=1 and a server built and started with the local mock AI provider (TEST_PLAN §4.24); a server started outside the harness reads the owner's real AI key from .env.local";
+
+/**
+ * Why the specs that need an AI provider skip here, or `null` when the operator opted in (CMP-13).
+ * The server's own answer is not enough: one started outside the harness reads the owner's real
+ * key from `.env.local` and reports itself configured (AGENTS.md rule 2). Throws when the opt-in
+ * points at the owner's server on :3000.
+ */
+export function mockProviderSkipReason(
+  env: Readonly<Record<string, string | undefined>> = process.env,
+  baseURL: string = RUNTIME.baseURL,
+): string | null {
+  if (env[MOCK_PROVIDER_OPT_IN] !== "1") return MOCK_PROVIDER_REASON;
+  if (new URL(baseURL).port === OWNER_SERVER_PORT) {
+    throw new Error(
+      `${MOCK_PROVIDER_OPT_IN}=1 targets ${baseURL}, the owner's server with the real AI key: test your own server started with the mock provider (TEST_PLAN §4.24)`,
+    );
+  }
+  return null;
+}
+
+/** Skips the current test unless the operator opted in, without a request to the server (guests' UI). */
+export function skipUnlessMockProvider(): void {
+  const reason = mockProviderSkipReason();
+  test.skip(reason !== null, reason ?? "");
+}
+
+/**
+ * For specs that send requests an AI provider would answer. Skips without the opt-in, before any
+ * request to the assistant. With the opt-in, a server without a provider is a broken setup and fails.
+ */
+export async function requireMockProvider(api: ArtikinApi): Promise<void> {
+  skipUnlessMockProvider();
+  if (!(await assistantConfigured(api))) {
+    throw new Error(
+      `${MOCK_PROVIDER_OPT_IN}=1, but the server answers 503 AI_NOT_CONFIGURED: build and start it with the mock provider's environment (TEST_PLAN §4.24)`,
+    );
+  }
+}
 
 /**
  * Fake own Gemini keys the mock provider knows (`tests/e2e/mock-llm/server.mjs`): accepted, refused

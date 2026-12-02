@@ -8,7 +8,7 @@ import { ASSISTANT_REPLIES } from "@/features/assistant/replies";
 import { requireFeatures } from "../fixtures/features";
 import { expect, test } from "../fixtures/test";
 import { axeViolations } from "../helpers/a11y";
-import { MOCK_T_POSE, NOT_CONFIGURED_REASON, OWN_KEYS, assistantConfigured } from "../helpers/assistant";
+import { MOCK_T_POSE, OWN_KEYS, assistantConfigured, requireMockProvider, skipUnlessMockProvider } from "../helpers/assistant";
 import { PROJECT_ROOT } from "../helpers/project-files";
 
 /**
@@ -100,7 +100,11 @@ async function readPhoto(page: Page): Promise<void> {
 }
 
 test.describe("AI assistant in the editor — guests", () => {
-  test.beforeEach(() => requireFeatures("editor", "assistant"));
+  test.beforeEach(() => {
+    requireFeatures("editor", "assistant");
+    // A build shows the assistant only with an AI provider: only with E2E_AI_MOCK=1 (CMP-13).
+    skipUnlessMockProvider();
+  });
 
   test("AST-10 guests see the assistant with a sign-in prompt that returns to the editor @p0", async ({ page, editor, api }) => {
     const sent: string[] = [];
@@ -109,10 +113,7 @@ test.describe("AI assistant in the editor — guests", () => {
     });
     await editor.openGuest();
     const button = page.getByTestId("toolbar-assistant");
-    if ((await button.count()) === 0) {
-      // Without an AI provider the assistant is invisible; AST-16 covers that build.
-      test.skip(true, NOT_CONFIGURED_REASON);
-    }
+    await expect(button, "E2E_AI_MOCK=1: the build must show the assistant (built with the mock provider)").toHaveCount(1);
     await button.click();
     const prompt = page.getByTestId("assistant-sign-in");
     await expect(prompt).toContainText("Sign in to use the assistant");
@@ -130,7 +131,7 @@ test.describe("AI assistant in the editor — guests", () => {
     await editor.openGuest();
     await page.getByTestId("toolbar-more").click();
     const item = page.getByTestId("toolbar-more-assistant");
-    if ((await item.count()) === 0) test.skip(true, NOT_CONFIGURED_REASON);
+    await expect(item, "E2E_AI_MOCK=1: the build must show the assistant (built with the mock provider)").toBeVisible();
     await item.click();
     await expect(page.getByTestId("assistant-panel")).toBeVisible();
     await expect(page.getByTestId("assistant-sign-in-link")).toBeFocused();
@@ -142,7 +143,8 @@ test.describe("AI assistant in the editor — guests", () => {
 test.describe("AI assistant in the editor — signed in", () => {
   test.beforeEach(async ({ signedInPage }) => {
     requireFeatures("editor", "assistant");
-    test.skip(!(await assistantConfigured(signedInPage.api)), NOT_CONFIGURED_REASON);
+    // Only with E2E_AI_MOCK=1: the server's own answer can come from the owner's real key (CMP-13).
+    await requireMockProvider(signedInPage.api);
   });
 
   test("AST-11 one-time disclosure, then a guide answer with today's usage; axe clean @p0", async ({ page, editor }, testInfo) => {

@@ -4,7 +4,7 @@ import { ASSISTANT_REPLIES } from "@/features/assistant/replies";
 import { expectApiError, expectJson, type ArtikinApi } from "../fixtures/api-client";
 import { requireFeatures } from "../fixtures/features";
 import { expect, test } from "../fixtures/test";
-import { NOT_CONFIGURED_REASON, OWN_KEYS, assistantConfigured, pngDataUrl, solidPng } from "../helpers/assistant";
+import { OWN_KEYS, pngDataUrl, requireMockProvider, solidPng } from "../helpers/assistant";
 
 /**
  * AI assistant API (PROJECT F16, ARCHITECTURE §9.13, TEST_PLAN §4.24) against the local mock
@@ -43,7 +43,8 @@ test.describe("AI assistant API — guests", () => {
 test.describe("AI assistant API — mock provider", () => {
   test.beforeEach(async ({ signedInApi }) => {
     requireFeatures("assistant");
-    test.skip(!(await assistantConfigured(signedInApi.api)), NOT_CONFIGURED_REASON);
+    // Only with E2E_AI_MOCK=1: the server's own answer can come from the owner's real key (CMP-13).
+    await requireMockProvider(signedInApi.api);
   });
 
   test("AST-02 a usage question is answered from the matching guide section and counted @p0", async ({ signedInApi }) => {

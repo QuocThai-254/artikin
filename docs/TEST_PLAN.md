@@ -133,7 +133,7 @@
 | Owner: user guide | `docs/USER_GUIDE.md` lists every shortcut the editor defines and keeps the retrieval format of the guide agent | P1 | DOC-01, DOC-02 |
 | Owner: assistant guardrail | Anything outside usage questions and photo → pose is refused with a fixed reply, whatever the message says (injections, obfuscation, forged history, figure names); legit questions are not refused | P1 | EVAL-01, EVAL-02 (owner-run), EVAL-03 |
 | AGENTS C1 | Strict separation from any workplace material; no organisation names or third-party branding in the product | P0 | CMP-02, CMP-12 |
-| AGENTS C2 | No accounts or external services; fake `@example.com` test data | P0 | CMP-06, CMP-07, AST-25 |
+| AGENTS C2 | No accounts or external services; fake `@example.com` test data | P0 | CMP-06, CMP-07, AST-25, CMP-13 |
 | AGENTS C3 | Localhost-only servers; no tunnels/LAN exposure; network limited to the npm registry | P0 | CMP-04, CMP-05 |
 | AGENTS C4 | No machine configuration changes, admin commands or global installs | P0 | CMP-08 |
 | AGENTS C5 | Permissive licenses only; original or openly licensed assets | P0 | CMP-01, CMP-09, CMP-12, IP-01, IP-02 |
@@ -619,6 +619,7 @@ browser, no network) and run at every gate from G1 on; manual items are recorded
 | CMP-10 | C7 cleanup | E + M | P0 | After `npm run test:e2e` | Check that port 3100 is free and that no browser or server process from the run remains | Clean (Playwright stops its `webServer` and browsers); agents stop their own dev servers | S6 |
 | CMP-11 | C8 npm registry (AGENTS.md rule 8) | S | P0 | — | Static checks: `scripts/dev-network-guard.cjs` exists and names the host; `dev`, `build` and `start` — and any other script that calls `next dev`, `next build` or `next start` itself — preload it through `NODE_OPTIONS="--require=./scripts/dev-network-guard.cjs …"` set in the same command (dropping the caller's `$NODE_OPTIONS` is a warning); `next.config.ts` keeps `experimental.agentUpgrade: false` (ADR-028) and no script sets `__NEXT_AGENT_UPGRADE`; no raw `npx/yarn/pnpm next dev`, `build` or `start` in docs, scripts or config; no npm script runs update checks or registry queries (`next upgrade/info`, `npm view/outdated`, `ncu`, `--registry`, `npx create-*`); only the lockfile, its normalizer (+ test) and the guard name `registry.npmjs.org` in code; no committed `.npmrc` overrides `replace-registry-host`. No behavioral request test — it would risk the very request it guards against; S1's `scripts/dev-network-guard.test.ts` checks without network that the preload reaches the Next.js process and keeps the caller's options | All checks pass; `npx --yes <pkg>` scripts are reported as warnings (configured registry) | S1, S6 |
 | CMP-12 | C1 separation, C5 fonts — committed PDFs | S | P0 | — | The line scanners skip binary files, so every committable PDF is read with the dependency-free reader `tests/e2e/helpers/pdf.ts` (Node `zlib` only; Flate streams and object streams; images are never decoded): the page text, decoded through the fonts' ToUnicode maps, with lines rebuilt from glyph positions (Chromium splits words when it switches between the subset files of a web font); every string in the document's objects (document info, outline, structure-tree alt texts, links); marked-content strings; XMP metadata; the name records of embedded TrueType/OpenType programs. (a) Every font the file names (`/BaseFont`, `/FontName`, the embedded PostScript names) belongs to a family on the OFL allowlist `OFL_PDF_FONT_FAMILIES` in `repository-hygiene.spec.ts` — Archivo, Be Vietnam Pro, Geist, Geist Mono, JetBrains Mono, Noto Sans Math; embedded subsets keep no license records, so the name decides; add a family only after checking its license. (b) All of CMP-02's workplace and local-path rules (PDFs are documents) run over that text. Whatever the reader cannot read fails the check: encryption, incremental updates, other stream filters, Type 1/CFF font programs, glyphs without a Unicode mapping, embedded files, unnamed fonts. Positive control: a synthetic Chromium-shaped PDF — a drive path split across two runs drawn right to left, planted markers in the document info, a link and a font copyright record, a font outside the allowlist, an unmapped glyph | 0 findings and nothing unread in every committed PDF (2026-11-30: `docs/Artikin-Kien-truc.pdf`, 35 pages, Be Vietnam Pro + JetBrains Mono + Noto Sans Math, read in < 0.5 s); the control finds each planted item where it was put and reports the unmapped glyph. Manual negative control (2026-11-30): the same PDF with its font dictionaries renamed to a family outside the allowlist fails (a) | S6 |
+| CMP-13 | C2 no AI providers in agent test runs (AGENTS.md rule 2) | S | P0 | — | `tests/e2e/compliance/ai-providers.spec.ts`, offline. **Why:** `.env.local` holds the owner's real AI key, and every server started in this folder reads it; on 2026-12-02 two agents' own servers sent assistant specs to the real provider. (a) The web server Playwright starts (`WEB_SERVER` in `playwright.config.ts`) sets every provider key that `src/server/assistant/config.ts` reads (all `*_API_KEY` except `AI_CUSTOM_API_KEY`, the local mock's) to a space. The config is evaluated in a child process (tsx) with every key set in the shell, so a value taken from the shell can't pass. A space wins: Playwright starts the server with `{ ...process.env, ...env }`, and Next.js reads `.env.local` only for unset variables. The assistant reads a space as no key. Playwright gets exactly `WEB_SERVER`. (b) The opt-in: `mockProviderSkipReason` gives a skip reason unless `E2E_AI_MOCK` is exactly `1`, and throws for `localhost:3000` (the owner's server). `skipUnlessMockProvider` and `requireMockProvider` consult it before any request to the assistant. (c) No spec turns provider checks on because the server reports a provider: `assistantConfigured()` only in `test.skip(await assistantConfigured(…))`, the "not configured" checks. Every spec that uses the assistant (`/api/assistant`, its toolbar ids, `helpers/assistant`) calls the gate. Negative controls: the incident's pattern and an ungated spec | 0 findings. Mutation check (2026-12-02): a key taken from the shell, a spread after the blanks, a different env handed to Playwright, the incident's self-enabling skip, and a gate that asks the server first each fail CMP-13. A server an agent starts outside the harness gets no such protection; AGENTS.md "Project-specific gotchas" covers it: the three keys set to a space in the same shell, and the specs only with `E2E_AI_MOCK=1` against the mock. Server side: AST-25 (E2E builds call only local mocks) | S6 |
 
 **CMP-01 baseline (2026-11-26, read-only scan of 777 installed packages, 491 in the production tree):** no GPL,
 AGPL or SSPL. 669 MIT, 41 Apache-2.0, 27 ISC, 22 BSD, 2 0BSD. Outside the allowlist — **supervisor decision
@@ -697,15 +698,21 @@ project (`tests/e2e/compliance/user-guide.spec.ts`) and read the sources as text
 S5 authors these cases in `tests/e2e/api/assistant-api.spec.ts` and `tests/e2e/editor/assistant.spec.ts`
 (flag `assistant`). **No case ever reaches a real AI provider:** they run against a server built and
 started with the local mock provider `tests/e2e/mock-llm/server.mjs` (an OpenAI-compatible scripted
-server, localhost only), and skip themselves when the server answers `503 AI_NOT_CONFIGURED` — except
-AST-01 (always) and AST-16 (only then). **E2E builds call only local mocks** (AST-25, ARCHITECTURE §9.13
+server, localhost only). **The cases that need a provider run only with the opt-in `E2E_AI_MOCK=1`**
+(`requireMockProvider` and `skipUnlessMockProvider` in `helpers/assistant.ts`, CMP-13). The opt-in says
+the server under test was built and started with the environment below. The server's own answer is
+not enough: a server started outside the harness reads the owner's real key from `.env.local` and
+reports itself configured (incidents of 2026-12-02). Without the opt-in these cases skip. With it, a
+server without a provider or a build without the assistant fails them, and the owner's server on
+`localhost:3000` is refused. AST-01 always runs; AST-16 runs only on a server without a provider.
+**E2E builds call only local mocks** (AST-25, ARCHITECTURE §9.13
 "E2E builds"): a build made with `NEXT_PUBLIC_E2E=1`, like Playwright's own server, ignores every
 provider that isn't plain `http://` on localhost, and Gemini unless `AI_GEMINI_BASE_URL` points there.
 So a server that loads the owner's real key from `.env.local` without the mock URLs is simply not
 configured, and these specs skip instead of reaching a real provider. Keep blanking the keys as below
-anyway: with the mock URLs set, a site key left in place would be sent to the mock, and a build
+anyway (the harness's web server always does, CMP-13): with the mock URLs set, a site key left in place would be sent to the mock, and a build
 without the flag has no such guard. Environment of the mock build (set for both `npm run build`
-and `npm run start`, plus `NEXT_PUBLIC_E2E=1`):
+and `npm run start`, plus `NEXT_PUBLIC_E2E=1`; the harness's web server takes it from the shell):
 
 ```powershell
 node tests/e2e/mock-llm/server.mjs --port 3015                 # in its own shell
@@ -716,7 +723,13 @@ $env:AI_SUPERVISOR_MODELS = "custom:mock-busy,custom:mock-router,gemini:mock-rou
 $env:AI_GUIDE_MODELS = "custom:mock-guide,gemini:mock-guide"; $env:AI_VISION_MODELS = "custom:mock-vision,gemini:mock-vision"
 $env:AI_USER_DAILY_CHAT_LIMIT = "8"; $env:AI_USER_DAILY_POSE_LIMIT = "4"
 $env:AI_GLOBAL_DAILY_CHAT_LIMIT = "100000"; $env:AI_GLOBAL_DAILY_POSE_LIMIT = "100000"
+$env:E2E_AI_MOCK = "1"   # opt-in: the server under test uses this mock (CMP-13)
+npx playwright test tests/e2e/api/assistant-api.spec.ts tests/e2e/editor/assistant.spec.ts   # the harness builds and starts :3100 with this environment
 ```
+
+Before a run, check that every chain entry is `custom:` or `gemini:` and that both base URLs point at
+the mock. Playwright reuses a server that is already running on :3100, together with that server's own
+environment (`reuseExistingServer`), so stop any such server first.
 
 The mock routes by the structured-output schema name (`artikin_route`, `artikin_guide`, `artikin_pose`),
 answers a fixed front-facing T-pose (`tests/e2e/mock-llm/t-pose.json`) and quotes the first guide section
@@ -937,7 +950,8 @@ tests/e2e/
 │  └─ pdf.ts                         # dependency-free PDF reader: page text, strings, fonts (CMP-12)
 ├─ compliance/                       # Node only (CMP-*): licenses, lockfile, repository-hygiene,
 │                                    # localhost-telemetry, assets-ip, npm-registry; test-hook (SEC-04);
-│                                    # deploy-readiness (DEP-06, DEP-07); user-guide (DOC-01, DOC-02)
+│                                    # deploy-readiness (DEP-06, DEP-07); user-guide (DOC-01, DOC-02);
+│                                    # ai-providers (CMP-13)
 ├─ api/                              # auth-api, workspaces-crud, workspaces-limit, workspaces-isolation, platform,
 │                                    # hosting-cost (COST-01, COST-06)
 ├─ ui/                               # smoke (incl. LAND-04, PERF-03, PERF-04), auth, dashboard, landing,
@@ -971,9 +985,16 @@ runner behind `npm run eval:assistant` and its Vitest unit test (EVAL-01).
   made with it has `window.__artikin`. The web server environment also applies to `npm run build`; with
   `E2E_SKIP_BUILD=1` or a reused server on :3100, that build must have been made with the flag as well, otherwise
   every editor spec fails with the ENV-1 message of `waitForEditorReady()`.
+- **AI provider keys (CMP-13)**: the web server's environment (`WEB_SERVER` in `playwright.config.ts`) sets
+  `GEMINI_API_KEY`, `OPENROUTER_API_KEY` and `GROQ_API_KEY` to a space, for `npm run build` and `npm run start`.
+  `.env.local` holds the owner's real key, and Next.js reads that file only for unset variables. The assistant
+  reads a space as no key. Playwright starts the server with `{ ...process.env, ...env }`, so the mock provider's
+  `AI_*` settings from the shell (§4.24) reach it, and these three can't come from the shell. A reused server on
+  :3100 keeps the environment it was started with.
 - **Switches**: `E2E_BASE_URL` (another local server — localhost only), `E2E_SERVER=dev|prod`,
   `E2E_SKIP_BUILD=1`, `E2E_SKIP_SERVER=1` (compliance only), `E2E_FEATURES=all|<names>` (run gated specs early),
-  `E2E_RUN_ID` (output subfolder), `E2E_PROD_DIST_DIR=<normal build>` (SEC-04 scan), `E2E_VERCEL_DIST_DIR=<VERCEL=1
+  `E2E_AI_MOCK=1` (the server under test uses the local mock AI provider: runs the assistant specs that need one,
+  §4.24, CMP-13), `E2E_RUN_ID` (output subfolder), `E2E_PROD_DIST_DIR=<normal build>` (SEC-04 scan), `E2E_VERCEL_DIST_DIR=<VERCEL=1
   build>` (DEP-07 trace scan), `E2E_SERVER_LOG=<file>` (COST-06 exact query count; a server started with
   `DB_LOG_QUERIES=1` and its stdout redirected to that file), `E2E_VISUAL=1` (store
   screenshots in `docs/screenshots/qa/`), `E2E_PERF=1` (PERF-09 profile, run with `--workers=1`; `E2E_PERF_OUT`
@@ -1294,3 +1315,4 @@ Each gate also requires `npm run verify` green and the owner's own U/C/I cases f
 | 2026-11-30 | S6 | New §4.20 CMP-12 (supervisor-approved extension of CMP-02 to committed PDFs, after the first print of the architecture explainer embedded proprietary system fonts): the dependency-free reader `tests/e2e/helpers/pdf.ts`, the OFL font allowlist, CMP-02's workplace and local-path rules over page text, object strings, XMP and font name records; anything unread fails; positive control with a synthetic PDF. CMP-02's rule sets moved into shared builders (checks unchanged); §2 C1/C5 rows; §5.1 layout |
 | 2026-12-02 | S8 | Model cloud library, editor client (owner request; ADR-073, ARCH §9.11). New §4.27: MCL-21…25 (E2E, `tests/e2e/editor/model-cloud.spec.ts`: two devices on one account, deleting the account copy, a damaged copy, a refused upload, no silent uploads) and MCL-26 (unit tests against a contract-shaped fake server). §4.21 note: the MOD import helper unticks the copy. Committed with them, authored by S3: the API cases MCL-01…15, the §5.2 `MODEL_STORAGE=local` line and ENV-11 |
 | 2026-12-02 | S5 | E2E builds never reach a real AI provider (supervisor, after an `api` run against an E2E server that had loaded the owner's real key from `.env.local`): §4.24 note and new AST-25 (unit: `config.test.ts` for both build kinds, `own-key.test.ts`, `assistant-api.test.ts` with the routes imported as an E2E build); AST-25 added to the §2 row AGENTS C2. The specs are unchanged: on such a server they now skip (not configured). No real provider was called |
+| 2026-12-02 | S6 | New §4.20 CMP-13 after two agents' own servers sent assistant specs to the real AI provider (supervisor): the web server environment (`WEB_SERVER` in `playwright.config.ts`) sets `GEMINI_API_KEY`, `OPENROUTER_API_KEY` and `GROQ_API_KEY` to a space; the assistant specs that need a provider run only with the opt-in `E2E_AI_MOCK=1` (`requireMockProvider`, `skipUnlessMockProvider`; the owner's server on :3000 refused); with the opt-in, a server without a provider or a build without the assistant fails them instead of skipping; §4.24 intro and environment block, §5.2 bullet and switch, §5.1 layout, §2 C2 row. Runs on localhost with a network guard (2026-12-02): mock + opt-in 20 passed, AST-16 skipped; without the opt-in AST-01 and AST-16 passed, 19 skipped with the opt-in reason |
