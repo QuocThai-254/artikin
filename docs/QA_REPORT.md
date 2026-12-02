@@ -199,9 +199,9 @@ Step by step in the README, section "Checks after deploying (owner)":
 ## 9. Open items
 
 No open finding for G5. The model cloud library's MC-1…MC-5 (§11) are fixed and re-tested (§12).
-Open for static models (§12, S8): **ST-1** (low–medium — a guest tab still running the v1 bundle
-across the deploy can overwrite a v2 guest draft and drop its static models, while the docs say such
-writes are refused).
+Static models' **ST-1** (§12, low–medium) is **accepted (supervisor, 2026-12-02)** as a one-time gap
+of the v2 deploy: a guest tab still running the v1 bundle can overwrite a v2 guest draft, and drop its
+static models, until it is reloaded. The docs now say so (S8, e93814b).
 Watch items for the owner:
 
 - PERF-09 on software rendering: the 4-figure orbit at 1920×1080 kept a long tail (p95 242 ms) while
@@ -329,7 +329,7 @@ Node process (no outside connection logged).
 | Full E2E on a fresh E2E build, every flag on (`staticModels` now registered as built), fresh database | ✅ **304 passed**, 7 skipped (opt-in: COST-05, COST-06 exact count, 4 × PERF-09; AST-16 needs a build without a provider), **0 failed, 0 flaky**, 11.1 min — compliance 40, api 83 + 1 opt-in, ui 40, editor 141 + 6 skipped |
 | S3's fixes | ✅ MCL-28 passes as a normal test (its `PUT`s still answer `200`, but the account's folder never holds more than it is counted for); MCL-30, MCL-31 and MCL-32 ✅. MC-1…MC-5 are marked fixed in §11 |
 | Static models: S8's STM-01…04, S6's new STM-10, STM-11 and COST-08 | ✅ STM-01…04 in the full run; the new cases 3 / 3, then 9 / 9 with `--repeat-each=3`, then 9 passed (COST-05 skipped, opt-in) together with the rest of their spec files |
-| Deploy simulation (STM-12) | ✅ every check but one: finding ST-1 below |
+| Deploy simulation (STM-12) | ✅ every check but one: finding ST-1 below, accepted (supervisor, 2026-12-02) |
 | Compliance project on b5d6061 (the new PDF) with S6's specs and docs | ✅ 40 / 40 — CMP-02 scanned 872 files with the 7 workplace markers of the local list (present; it isn't in a `git archive`, so it was copied in), CMP-12 the new 42-page PDF (fonts Be Vietnam Pro, JetBrains Mono and Noto Sans Math only); CMP-04 once more without the workbench guard: the E2E server answers on none of this machine's non-loopback addresses |
 
 **Deploy simulation (STM-12).** Two E2E builds, served one after the other on localhost:3006 from one
@@ -366,7 +366,8 @@ across a real deploy. The old server created five v1 workspaces, a v1 guest draf
   Reload the page to open it; this tab won't change it." and stays unchanged.
 - No request left localhost, and no page error occurred.
 
-**Finding ST-1 (low–medium, S8): an old guest tab can still overwrite a v2 draft.**
+**Finding ST-1 (low–medium, S8): an old guest tab can still overwrite a v2 draft. Accepted
+(supervisor, 2026-12-02).**
 
 - What happened: the new tab saved a static model in the guest draft. The old tab, open since before
   the deploy, then wrote its next edit over it: the draft became version 1 with no static models (3
@@ -377,12 +378,16 @@ across a real deploy. The old server created five v1 workspaces, a v1 guest draf
   `"newer-version"`) is new in this release, so the deployed v1 bundle doesn't have it, and both bundles
   write the key `artikin:draft:v1`. The guard only protects drafts from the bundles that come after this
   one.
-- Docs: three texts claim more than holds for this deploy — ARCHITECTURE §11 ("its guest-draft writes
-  are refused while the stored draft is newer"), ADR-074 ("A tab still running v1 can't drop them: …
-  and its guest-draft writes too") and the STM-06 expectation.
+- Docs (until e93814b): three texts claimed more than held for this deploy — ARCHITECTURE §11 ("its
+  guest-draft writes are refused while the stored draft is newer"), ADR-074 ("A tab still running v1
+  can't drop them: … and its guest-draft writes too") and the STM-06 expectation.
 - Suggested fix: store v2 drafts under a key that v1 bundles never write (e.g. `artikin:draft:v2`,
   reading `…:v1` only when it is missing), or accept the gap and correct the three texts. A new key only
   helps if it ships with this deploy, since the tabs that can do harm are the v1 tabs open at the switch.
+- **Status: accepted (supervisor, 2026-12-02)** as a one-time gap, with no draft-key change. A new key
+  would hide edits made in old tabs, and the draft check protects every later version bump. S8
+  corrected the docs in e93814b: ARCHITECTURE §8, §11, §12 and ADR-074, TEST_PLAN STM-06 and its §2
+  row, and PROJECT A16. Cloud workspaces stay protected by the server check (fix A).
 
 **Static model behaviour.** S8's STM-01…04 and S6's STM-10/11 cover it end to end:
 
@@ -410,9 +415,10 @@ across a real deploy. The old server created five v1 workspaces, a v1 guest draf
 | A figure model and a static model | `GET /editor/:id`, `GET /api/models` (one list for both) |
 | A guest draft with a static model | `GET /editor` only (no `/api/**`) |
 
-**Verdict: ready to push from the QA side.** Verify, the full E2E with every flag on, compliance,
-migration 0004 and the v1 → v2 path are green, and MC-1…MC-5 are fixed. One decision is needed before
-the push: ST-1 (S8). Either change the draft key in this deploy, or accept the gap and correct the docs.
+**Verdict: ready to push from the QA side — pushed as e93814b** (supervisor, 2026-12-02, who reports
+the Vercel deployment succeeded and the live checks passed). Verify, the full E2E with every flag on,
+compliance, migration 0004 and the v1 → v2 path are green, and MC-1…MC-5 are fixed. ST-1 was accepted
+with corrected docs (e93814b) instead of a draft-key change.
 
 Not covered: 0004 on a real Postgres (PGlite only, as for every migration here), the real Vercel Blob
 store, and real GPUs (owner checks, §8).
