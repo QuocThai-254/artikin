@@ -15,7 +15,8 @@ import { HUMAN_BONE_NAMES } from "@/lib/mannequin/bones";
 import { RigAnalysisError, analyzeRig } from "@/lib/model-import/analysis";
 import { ModelImportError, inspectModelFile, isOutOfMemoryError } from "@/lib/model-import/format";
 import { mapHumanoidByNames } from "@/lib/model-import/name-map";
-import type { ModelHumanBoneName } from "@/lib/model-import/rig-source";
+import { NO_SKELETON_MESSAGE, incompleteVrmMessage, unrecognisedRigMessage } from "@/lib/model-import/rig-messages";
+import { type ModelHumanBoneName, REQUIRED_MODEL_BONES } from "@/lib/model-import/rig-source";
 import type { ModelFormat } from "@/lib/scene";
 import { extractRigSource } from "./extract-rig-source";
 import { collectNodes } from "./three-nodes";
@@ -39,17 +40,32 @@ function humanoidFromVrm(vrm: VRM): Partial<Record<ModelHumanBoneName, THREE.Obj
   return out;
 }
 
-function humanoidFromNames(gltf: GLTF, root: THREE.Object3D): Partial<Record<ModelHumanBoneName, THREE.Object3D>> {
+/** The file's skeleton as people see it in a 3D tool: skin joints, in depth-first order. */
+interface SkeletonSummary {
+  boneCount: number;
+  names: string[];
+}
+
+function humanoidFromNames(gltf: GLTF, root: THREE.Object3D): Pick<ParsedModel, "humanoid" | "skeleton"> {
   const objects = collectNodes(root);
-  const jsonNodes = (gltf.parser.json as { nodes?: { name?: string }[] }).nodes ?? [];
-  const names = objects.map((o) => {
-    const node = gltf.parser.associations.get(o)?.nodes;
+  const json = gltf.parser.json as { nodes?: { name?: string }[]; skins?: { joints?: unknown[] }[] };
+  const jsonNodes = json.nodes ?? [];
+  const jsonIndex = objects.map((o) => gltf.parser.associations.get(o)?.nodes);
+  // glTF node names as written (three.js sanitises object names).
+  const names = objects.map((o, i) => {
+    const node = jsonIndex[i];
     return node !== undefined ? (jsonNodes[node]?.name ?? o.name) : o.name;
   });
-  const mapped = mapHumanoidByNames(names);
-  const out: Partial<Record<ModelHumanBoneName, THREE.Object3D>> = {};
-  for (const [bone, index] of Object.entries(mapped) as [ModelHumanBoneName, number][]) out[bone] = objects[index];
-  return out;
+  const jointNodes = new Set<number>();
+  for (const skin of json.skins ?? []) for (const joint of skin.joints ?? []) if (typeof joint === "number") jointNodes.add(joint);
+  const joints = new Set<number>();
+  jsonIndex.forEach((node, i) => {
+    if (node !== undefined && jointNodes.has(node)) joints.add(i);
+  });
+  const mapped = mapHumanoidByNames(names, { joints });
+  const humanoid: Partial<Record<ModelHumanBoneName, THREE.Object3D>> = {};
+  for (const [bone, index] of Object.entries(mapped) as [ModelHumanBoneName, number][]) humanoid[bone] = objects[index];
+  return { humanoid, skeleton: { boneCount: jointNodes.size, names: [...joints].map((i) => names[i]) } };
 }
 
 /** The license URL a VRM 1.0 file declares (three-vrm refuses unknown ones unless accepted). */
@@ -76,6 +92,8 @@ interface ParsedModel {
   template: THREE.Object3D;
   humanoid: Partial<Record<ModelHumanBoneName, THREE.Object3D>>;
   format: ModelFormat;
+  /** Plain GLB files: their skeleton, for the error when its bones aren't recognised. */
+  skeleton: SkeletonSummary | null;
 }
 
 /** The loaded scene and its humanoid bones (VRM extension or bone names). */
@@ -85,9 +103,16 @@ function sceneAndHumanoid(gltf: GLTF): ParsedModel {
     const humanoid = humanoidFromVrm(vrm);
     // three-vrm adds a normalized helper rig to the scene; this editor drives the raw bones itself.
     vrm.humanoid.normalizedHumanBonesRoot.removeFromParent();
-    return { template: vrm.scene, humanoid, format: "vrm" };
+    return { template: vrm.scene, humanoid, format: "vrm", skeleton: null };
   }
-  return { template: gltf.scene, humanoid: humanoidFromNames(gltf, gltf.scene), format: "glb" };
+  return { template: gltf.scene, format: "glb", ...humanoidFromNames(gltf, gltf.scene) };
+}
+
+/** Why a model can't be posed: no skeleton, unrecognised bone names, or an incomplete VRM mapping. */
+function unposableError(skeleton: SkeletonSummary | null, missing: readonly string[]): ModelImportError {
+  if (!skeleton) return new ModelImportError("UNSUPPORTED_RIG", incompleteVrmMessage(missing));
+  if (skeleton.boneCount === 0) return new ModelImportError("NO_SKELETON", NO_SKELETON_MESSAGE);
+  return new ModelImportError("UNSUPPORTED_RIG", unrecognisedRigMessage(skeleton, missing));
 }
 
 /** Parses, maps and analyses a model; throws `ModelImportError` (or an allocation error, see `toModelImportError`). */
@@ -123,7 +148,12 @@ export async function loadModelAsset(input: LoadModelInput): Promise<ImportedMod
     if (isOutOfMemoryError(error)) throw error;
     throw new ModelImportError("LOAD_FAILED", `The model could not be read${error instanceof Error && error.message ? `: ${error.message}` : "."}`);
   }
-  const { template, humanoid, format } = parsed;
+  const { template, humanoid, format, skeleton } = parsed;
+  const missing = REQUIRED_MODEL_BONES.filter((bone) => !humanoid[bone]);
+  if (missing.length) {
+    VRMUtils.deepDispose(template);
+    throw unposableError(skeleton, missing);
+  }
   try {
     const source = extractRigSource(template, humanoid);
     const analysis = analyzeRig(source, { key: `import:${input.id}` });
@@ -142,13 +172,7 @@ export async function loadModelAsset(input: LoadModelInput): Promise<ImportedMod
   } catch (error) {
     VRMUtils.deepDispose(template);
     if (error instanceof RigAnalysisError) {
-      const hint = info.vrm
-        ? "The VRM's humanoid mapping is incomplete."
-        : "Artikin recognises VRM files and GLB rigs with Mixamo-style bone names (Hips, Spine, LeftArm, LeftForeArm, …).";
-      throw new ModelImportError(
-        "UNSUPPORTED_RIG",
-        error.code === "UNSUPPORTED_RIG" ? `Unsupported rig — missing bones: ${error.missing.join(", ")}. ${hint}` : error.message,
-      );
+      throw error.code === "UNSUPPORTED_RIG" ? unposableError(skeleton, error.missing) : new ModelImportError("UNSUPPORTED_RIG", error.message);
     }
     throw error;
   }

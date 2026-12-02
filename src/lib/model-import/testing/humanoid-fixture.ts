@@ -2,7 +2,8 @@
  * Programmatically generated test humanoids (S8). Original geometry built from simple tubes, boxes
  * and an ellipsoid head — never a third-party model, never a character likeness. Used by unit tests,
  * the dev-only import harness and E2E specs to exercise the import pipeline with VRM 1.0, VRM 0.x and
- * Mixamo-style GLB rigs in T- or A-pose, with optional bones removed, odd units and bone frames.
+ * plain GLB rigs (bones named in any recognised convention) in T- or A-pose, with optional bones
+ * removed, odd units and bone frames — or as a skeleton-less "statue".
  */
 
 import type { HumanBoneName } from "@/lib/mannequin/bones";
@@ -29,8 +30,18 @@ import { GL_ARRAY_BUFFER, GL_ELEMENT_ARRAY_BUFFER, GltfBinaryBuilder, writeGlb }
 
 export type FixtureFlavor = "vrm1" | "vrm0" | "mixamo";
 
+/**
+ * Bone names of the plain-GLB flavour (default "mixamo"): the naming conventions `name-map.ts`
+ * recognises, or "numbered" (Bone_001, Bone_002, …) which nothing recognises.
+ */
+export type FixtureNaming = "mixamo" | "snake-case" | "bip-prefix" | "deform-prefix" | "japanese" | "numbered";
+
 export interface HumanoidFixtureOptions {
   flavor: FixtureFlavor;
+  /** Plain-GLB flavour only: how the bones are named (default "mixamo"). */
+  naming?: FixtureNaming;
+  /** Plain-GLB flavour only: append the node index to every bone name ("Hips_01"), like some converters. */
+  uniqueSuffixes?: boolean;
   /** Rest pose of the arms (default T). */
   pose?: "T" | "A";
   /** Standing height in meters (default 1.6). */
@@ -149,6 +160,91 @@ function vrm0Name(bone: ModelHumanBoneName): string {
   return bone;
 }
 
+type FingerKey = "Thumb" | "Index" | "Middle" | "Ring" | "Little";
+type LimbKey = "Shoulder" | "UpperArm" | "LowerArm" | "Hand" | "UpperLeg" | "LowerLeg" | "Foot" | "Toes";
+type CenterKey = "hips" | "spine" | "chest" | "upperChest" | "neck" | "head";
+
+/** A bone as centre / limb / finger segment (segments numbered from 1, the thumb's metacarpal first). */
+type BoneParts =
+  | { center: CenterKey }
+  | { side: "left" | "right"; limb: LimbKey }
+  | { side: "left" | "right"; finger: FingerKey; segment: 1 | 2 | 3 };
+
+function boneParts(bone: ModelHumanBoneName): BoneParts {
+  const side = bone.startsWith("left") ? "left" : bone.startsWith("right") ? "right" : null;
+  if (!side) return { center: bone as CenterKey };
+  const suffix = bone.slice(side.length);
+  const finger = /^(Thumb|Index|Middle|Ring|Little)(Metacarpal|Proximal|Intermediate|Distal)$/.exec(suffix);
+  if (!finger) return { side, limb: suffix as LimbKey };
+  const order = finger[1] === "Thumb" ? ["Metacarpal", "Proximal", "Distal"] : ["Proximal", "Intermediate", "Distal"];
+  return { side, finger: finger[1] as FingerKey, segment: (order.indexOf(finger[2]) + 1) as 1 | 2 | 3 };
+}
+
+interface NamingTable {
+  center: Record<CenterKey, string>;
+  limb(side: "left" | "right", limb: LimbKey): string;
+  finger(side: "left" | "right", finger: FingerKey, segment: 1 | 2 | 3): string;
+}
+
+const FULL_WIDTH_DIGITS = "０１２３";
+const NAMING_TABLES: Record<Exclude<FixtureNaming, "mixamo" | "numbered">, NamingTable> = {
+  "snake-case": {
+    center: { hips: "pelvis", spine: "spine_01", chest: "spine_02", upperChest: "spine_03", neck: "neck_01", head: "head" },
+    limb: (side, limb) =>
+      `${{ Shoulder: "clavicle", UpperArm: "upperarm", LowerArm: "lowerarm", Hand: "hand", UpperLeg: "thigh", LowerLeg: "calf", Foot: "foot", Toes: "ball" }[limb]}_${side[0]}`,
+    finger: (side, finger, segment) =>
+      `${{ Thumb: "thumb", Index: "index", Middle: "middle", Ring: "ring", Little: "pinky" }[finger]}_0${segment}_${side[0]}`,
+  },
+  "bip-prefix": {
+    center: {
+      hips: "Bip001 Pelvis",
+      spine: "Bip001 Spine",
+      chest: "Bip001 Spine1",
+      upperChest: "Bip001 Spine2",
+      neck: "Bip001 Neck",
+      head: "Bip001 Head",
+    },
+    limb: (side, limb) =>
+      `Bip001 ${side === "left" ? "L" : "R"} ${{ Shoulder: "Clavicle", UpperArm: "UpperArm", LowerArm: "Forearm", Hand: "Hand", UpperLeg: "Thigh", LowerLeg: "Calf", Foot: "Foot", Toes: "Toe0" }[limb]}`,
+    finger: (side, finger, segment) =>
+      `Bip001 ${side === "left" ? "L" : "R"} Finger${["Thumb", "Index", "Middle", "Ring", "Little"].indexOf(finger)}${segment === 1 ? "" : segment - 1}`,
+  },
+  "deform-prefix": {
+    // One chain numbered from the hips; the head is link 6, after two neck links (this rig has one).
+    center: {
+      hips: "DEF-spine",
+      spine: "DEF-spine.001",
+      chest: "DEF-spine.002",
+      upperChest: "DEF-spine.003",
+      neck: "DEF-spine.004",
+      head: "DEF-spine.006",
+    },
+    limb: (side, limb) =>
+      `DEF-${{ Shoulder: "shoulder", UpperArm: "upper_arm", LowerArm: "forearm", Hand: "hand", UpperLeg: "thigh", LowerLeg: "shin", Foot: "foot", Toes: "toe" }[limb]}.${side === "left" ? "L" : "R"}`,
+    finger: (side, finger, segment) =>
+      `DEF-${{ Thumb: "thumb", Index: "f_index", Middle: "f_middle", Ring: "f_ring", Little: "f_pinky" }[finger]}.0${segment}.${side === "left" ? "L" : "R"}`,
+  },
+  japanese: {
+    center: { hips: "下半身", spine: "上半身", chest: "上半身2", upperChest: "上半身3", neck: "首", head: "頭" },
+    limb: (side, limb) =>
+      `${side === "left" ? "左" : "右"}${{ Shoulder: "肩", UpperArm: "腕", LowerArm: "ひじ", Hand: "手首", UpperLeg: "足", LowerLeg: "ひざ", Foot: "足首", Toes: "つま先" }[limb]}`,
+    // Full-width digits, thumbs numbered from 0.
+    finger: (side, finger, segment) =>
+      `${side === "left" ? "左" : "右"}${{ Thumb: "親指", Index: "人指", Middle: "中指", Ring: "薬指", Little: "小指" }[finger]}${FULL_WIDTH_DIGITS[finger === "Thumb" ? segment - 1 : segment]}`,
+  },
+};
+
+/** Bone name of the plain-GLB flavour; `ordinal` numbers the bones from 1. */
+function plainGlbName(naming: FixtureNaming, bone: ModelHumanBoneName, ordinal: number): string {
+  if (naming === "mixamo") return `mixamorig:${mixamoName(bone)}`;
+  if (naming === "numbered") return `Bone_${String(ordinal).padStart(3, "0")}`;
+  const table = NAMING_TABLES[naming];
+  const parts = boneParts(bone);
+  if ("center" in parts) return table.center[parts.center];
+  if ("limb" in parts) return table.limb(parts.side, parts.limb);
+  return table.finger(parts.side, parts.finger, parts.segment);
+}
+
 export interface FixtureModel {
   options: Required<HumanoidFixtureOptions>;
   /** Nodes: 0 = "Root" (unit scale), joints, last = "Body" (the skinned mesh, top level). */
@@ -167,6 +263,8 @@ const PRIMARY_CHILD_ORDER: ModelHumanBoneName[] = ["spine", "chest", "upperChest
 /** Builds a generated humanoid (no I/O). */
 export function createHumanoidFixture(input: HumanoidFixtureOptions): FixtureModel {
   const options: Required<HumanoidFixtureOptions> = {
+    naming: "mixamo",
+    uniqueSuffixes: false,
     pose: "T",
     height: 1.6,
     unitsPerMeter: 1,
@@ -258,7 +356,9 @@ export function createHumanoidFixture(input: HumanoidFixtureOptions): FixtureMod
     const parentP = parent ? place(pos.get(parent) as Vec3) : [0, 0, 0];
     const parentR: Quat = parent ? turn(worldRot.get(parent) as Quat) : [0, 0, 0, 1];
     const local = quatRotateVec3(quatConjugate(parentR), vecSub(p, parentP as Vec3));
-    const name = options.flavor === "mixamo" ? `mixamorig:${mixamoName(d.bone)}` : `J_${d.bone}`;
+    const ordinal = nodes.length;
+    let name = options.flavor === "mixamo" ? plainGlbName(options.naming, d.bone, ordinal) : `J_${d.bone}`;
+    if (options.flavor === "mixamo" && options.uniqueSuffixes) name = `${name}_${String(ordinal).padStart(2, "0")}`;
     nodes.push({ name, parent: parentIndex, position: local, quaternion: quatMultiply(quatConjugate(parentR), r), scale: [1, 1, 1] });
     const index = nodes.length - 1;
     nodeOfBone.set(d.bone, index);
@@ -437,6 +537,11 @@ export interface FixtureFileOptions {
    * file stays distinctive): a valid, cheap large file for size-limit tests.
    */
   padBytes?: number;
+  /**
+   * false: only the mesh, frozen in its rest pose — no bones, no skin, no VRM data (a plain GLB
+   * "statue"). Default true.
+   */
+  skeleton?: boolean;
 }
 
 /** Pseudo-random bytes (xorshift32), deterministic for a given length. */
@@ -453,8 +558,46 @@ function paddingBytes(length: number): Uint8Array {
   return out;
 }
 
-/** Serialises the fixture as a GLB (VRM 1.0, VRM 0.x or a Mixamo-style glTF). */
+/** The buffer followed by `padBytes` (rounded up to 4) pseudo-random bytes. */
+function withPadding(buffer: Uint8Array, padBytes = 0): Uint8Array {
+  const extra = Math.ceil(Math.max(0, padBytes) / 4) * 4;
+  if (!extra) return buffer;
+  const padded = new Uint8Array(buffer.byteLength + extra);
+  padded.set(buffer);
+  padded.set(paddingBytes(extra), buffer.byteLength);
+  return padded;
+}
+
+const SURFACE_MATERIAL = {
+  name: "Test humanoid surface",
+  pbrMetallicRoughness: { baseColorFactor: [0.62, 0.7, 0.78, 1], metallicFactor: 0, roughnessFactor: 0.75 },
+};
+
+/** The fixture's mesh alone, frozen in its rest pose: no bones, no skin, no VRM data. */
+function writeStatueGlb(fixture: FixtureModel, file: FixtureFileOptions): Uint8Array {
+  const { mesh } = fixture;
+  const bin = new GltfBinaryBuilder();
+  const position = bin.addAccessor(mesh.positions, "VEC3", { target: GL_ARRAY_BUFFER, minMax: true });
+  const normal = bin.addAccessor(mesh.normals, "VEC3", { target: GL_ARRAY_BUFFER });
+  const index = bin.addAccessor(mesh.indices, "SCALAR", { target: GL_ELEMENT_ARRAY_BUFFER });
+  const buffer = withPadding(bin.build(), file.padBytes);
+  const json = {
+    asset: { version: "2.0", generator: "Artikin generated test humanoid" },
+    scene: 0,
+    scenes: [{ name: "Test statue", nodes: [0] }],
+    nodes: [{ name: "Body", mesh: 0 }],
+    meshes: [{ name: "Body", primitives: [{ attributes: { POSITION: position, NORMAL: normal }, indices: index, material: 0 }] }],
+    materials: [SURFACE_MATERIAL],
+    accessors: bin.accessors,
+    bufferViews: bin.bufferViews,
+    buffers: [{ byteLength: buffer.byteLength }],
+  };
+  return writeGlb(json, buffer);
+}
+
+/** Serialises the fixture as a GLB (VRM 1.0, VRM 0.x or a plain glTF named by `naming`). */
 export function writeHumanoidFixtureGlb(fixture: FixtureModel, file: FixtureFileOptions = {}): Uint8Array {
+  if (file.skeleton === false) return writeStatueGlb(fixture, file);
   const { options, nodes, mesh, humanoid, joints } = fixture;
   const bin = new GltfBinaryBuilder();
   const vertexCount = mesh.vertexJoint.length;
@@ -495,14 +638,7 @@ export function writeHumanoidFixtureGlb(fixture: FixtureModel, file: FixtureFile
   const weight = bin.addAccessor(skinWeights, "VEC4", { target: GL_ARRAY_BUFFER });
   const index = bin.addAccessor(mesh.indices, "SCALAR", { target: GL_ELEMENT_ARRAY_BUFFER });
   const inverseBind = bin.addAccessor(ibm, "MAT4");
-  let buffer = bin.build();
-  const padBytes = Math.ceil(Math.max(0, file.padBytes ?? 0) / 4) * 4;
-  if (padBytes) {
-    const padded = new Uint8Array(buffer.byteLength + padBytes);
-    padded.set(buffer);
-    padded.set(paddingBytes(padBytes), buffer.byteLength);
-    buffer = padded;
-  }
+  const buffer = withPadding(bin.build(), file.padBytes);
 
   const children = nodes.map(() => [] as number[]);
   nodes.forEach((n, i) => {
@@ -519,10 +655,7 @@ export function writeHumanoidFixtureGlb(fixture: FixtureModel, file: FixtureFile
   }));
 
   const vrm = options.flavor === "vrm1" || options.flavor === "vrm0";
-  const material: Record<string, unknown> = {
-    name: "Test humanoid surface",
-    pbrMetallicRoughness: { baseColorFactor: [0.62, 0.7, 0.78, 1], metallicFactor: 0, roughnessFactor: 0.75 },
-  };
+  const material: Record<string, unknown> = { ...SURFACE_MATERIAL };
   const extensionsUsed: string[] = [];
   const extensions: Record<string, unknown> = {};
   if (options.flavor === "vrm1") {
@@ -613,7 +746,9 @@ export function generateHumanoidFile(
   file: FixtureFileOptions = {},
 ): { bytes: Uint8Array; fileName: string } {
   const fixture = createHumanoidFixture(options);
-  const ext = options.flavor === "mixamo" ? "glb" : "vrm";
-  const tag = [options.flavor, options.pose ?? "T", ...(file.padBytes ? ["padded"] : [])].join("-").toLowerCase();
+  const statue = file.skeleton === false;
+  const ext = options.flavor === "mixamo" || statue ? "glb" : "vrm";
+  const kind = statue ? "statue" : options.flavor === "mixamo" ? (options.naming ?? "mixamo") : options.flavor;
+  const tag = [kind, options.pose ?? "T", ...(file.padBytes ? ["padded"] : [])].join("-").toLowerCase();
   return { bytes: writeHumanoidFixtureGlb(fixture, file), fileName: `artikin-test-humanoid-${tag}.${ext}` };
 }

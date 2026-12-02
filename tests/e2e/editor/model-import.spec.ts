@@ -7,6 +7,7 @@ import { groundedHipsHeight } from "@/lib/mannequin/figure-model";
 import { POSE_PRESETS } from "@/lib/mannequin/presets/pose";
 import { analyzeRig } from "@/lib/model-import/analysis";
 import {
+  type FixtureFileOptions,
   type HumanoidFixtureOptions,
   createHumanoidFixture,
   fixtureRigSource,
@@ -59,8 +60,8 @@ interface ModelFile {
   bytes: Buffer;
 }
 
-function modelFile(options: HumanoidFixtureOptions): ModelFile {
-  const { bytes, fileName } = generateHumanoidFile(options);
+function modelFile(options: HumanoidFixtureOptions, fileOptions?: FixtureFileOptions): ModelFile {
+  const { bytes, fileName } = generateHumanoidFile(options, fileOptions);
   const buffer = Buffer.from(bytes);
   return {
     file: { name: fileName, mimeType: "model/gltf-binary", buffer },
@@ -425,6 +426,7 @@ test.describe("Import your own model", () => {
         "NOT_GLB",
       ],
       [unmappableGlb(), "UNSUPPORTED_RIG"],
+      [modelFile({ flavor: "mixamo" }, { skeleton: false }), "NO_SKELETON"],
     ] as const) {
       await page.getByTestId("figure-model-import").click();
       const dialog = page.getByTestId("model-import-dialog");

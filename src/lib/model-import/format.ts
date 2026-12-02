@@ -37,6 +37,7 @@ export type ModelImportErrorCode =
   | "CORRUPT_FILE"
   | "UNSUPPORTED_EXTENSION"
   | "EXTERNAL_RESOURCES"
+  | "NO_SKELETON"
   | "UNSUPPORTED_RIG"
   | "LOAD_FAILED"
   | "OUT_OF_MEMORY"

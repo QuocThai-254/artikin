@@ -40,6 +40,10 @@ describe("loadModelAsset + createImportedRig (three.js, three-vrm)", () => {
     [{ flavor: "vrm1" } as const, "vrm"],
     [{ flavor: "vrm0", pose: "A" } as const, "vrm"],
     [{ flavor: "mixamo", boneFrames: "along-bone", unitsPerMeter: 100 } as const, "glb"],
+    [{ flavor: "mixamo", naming: "snake-case", boneFrames: "along-bone", uniqueSuffixes: true } as const, "glb"],
+    [{ flavor: "mixamo", naming: "bip-prefix", pose: "A" } as const, "glb"],
+    [{ flavor: "mixamo", naming: "deform-prefix", boneFrames: "along-bone" } as const, "glb"],
+    [{ flavor: "mixamo", naming: "japanese" } as const, "glb"],
   ])("%j: the model's own bones follow the posed figure", async (options, format) => {
     const asset = await load(options);
     expect(asset.format).toBe(format);
@@ -96,5 +100,26 @@ describe("loadModelAsset + createImportedRig (three.js, three-vrm)", () => {
     await expect(
       loadModelAsset({ id: "e".repeat(64), name: "x.glb", data: new Blob([bytes as Uint8Array<ArrayBuffer>]) }),
     ).rejects.toSatisfy((e: unknown) => e instanceof ModelImportError && e.code === "UNSUPPORTED_RIG");
+  });
+
+  it("explains unknown bone names with the file's own names", async () => {
+    const { bytes } = generateHumanoidFile({ flavor: "mixamo", naming: "numbered" });
+    const error = await loadModelAsset({ id: "d".repeat(64), name: "x.glb", data: new Blob([bytes as Uint8Array<ArrayBuffer>]) }).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ModelImportError);
+    expect((error as ModelImportError).code).toBe("UNSUPPORTED_RIG");
+    expect((error as ModelImportError).message).toMatch(
+      /^Artikin couldn't find a humanoid skeleton in this model: none of its 52 bones \(for example Bone_001, Bone_002, .*Bone_008, …\)/,
+    );
+    expect((error as ModelImportError).message).toContain("rename the bones in a 3D modelling tool");
+  });
+
+  it("explains a model without a skeleton", async () => {
+    const { bytes, fileName } = generateHumanoidFile({ flavor: "mixamo" }, { skeleton: false });
+    expect(fileName).toBe("artikin-test-humanoid-statue-t.glb");
+    await expect(
+      loadModelAsset({ id: "c".repeat(64), name: fileName, data: new Blob([bytes as Uint8Array<ArrayBuffer>]) }),
+    ).rejects.toSatisfy(
+      (e: unknown) => e instanceof ModelImportError && e.code === "NO_SKELETON" && /no skeleton, so it can't be posed/.test(e.message),
+    );
   });
 });
