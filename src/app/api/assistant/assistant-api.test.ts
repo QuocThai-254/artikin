@@ -66,8 +66,16 @@ const MOCK_ENV = {
   AI_VISION_MODELS: "custom:vision",
 };
 
+const PROVIDER_KEYS = ["GEMINI_API_KEY", "OPENROUTER_API_KEY", "GROQ_API_KEY"];
+
+/**
+ * Sets exactly this assistant environment. Every provider key and `AI_*` variable is blanked first
+ * (blank = unset for the assistant), so values in the shell — such as the E2E mock setup of
+ * TEST_PLAN §4.24 — never leak into a test; `vi.unstubAllEnvs()` restores them.
+ */
 function configure(env: Record<string, string>): void {
   vi.unstubAllEnvs();
+  for (const name of [...PROVIDER_KEYS, ...Object.keys(process.env).filter((key) => key.startsWith("AI_"))]) vi.stubEnv(name, "");
   for (const [name, value] of Object.entries(env)) vi.stubEnv(name, value);
   resetAssistantConfigForTests();
 }
