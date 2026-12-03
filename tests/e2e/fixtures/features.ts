@@ -87,6 +87,10 @@ export const FEATURES = {
     built: false,
     task: "Viewport scale handle for static models (S8, ADR-075) with S2's scene scaling (camera limits for 60 m objects)",
   },
+  sceneScale: {
+    built: false,
+    task: "Scene scale: clip planes, orbit and framing, floor and grid, bulbs and shadows follow 0.3–60 m objects (S2, ADR-075, ARCHITECTURE §9.14)",
+  },
 } as const satisfies Record<string, { built: boolean; task: string }>;
 
 export type FeatureName = keyof typeof FEATURES;

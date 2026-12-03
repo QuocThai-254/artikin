@@ -144,7 +144,7 @@ export function cameraAt(
 }
 
 /** A key bulb for a scene of `size` meters: the default key bulb's place, scaled. */
-function keyLight(size: number) {
+export function keyLight(size: number) {
   const k = size / PERSON_HEIGHT;
   return makeLight(1, { position: [round(1.5 * k), round(2.2 * k), round(1.5 * k)] });
 }
