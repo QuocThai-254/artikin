@@ -85,36 +85,38 @@ test.describe("Resize an imported model — QA (ADR-075)", () => {
       await signedInApi.api.remove(id);
     }
 
-    // Scene (b) on a device without the file: the stand-in mannequin is shown 60 m tall.
-    const scene = RESIZE_SCENES.titanAndPerson();
-    await openGuestScene(editor, scene);
+    // Scene (a) on a device without the file: the mannequin standing in for the model is 60 m tall
+    // and stands on the floor (its hips match the model's: 8419ae1), so Drop to floor moves it by at
+    // most 0.2 % of its height.
+    const alone = RESIZE_SCENES.titan();
+    await openGuestScene(editor, alone);
     await expect.poll(() => modelStatus(page, RESIZE_MODEL.id)).toBe("missing");
     const standIn = await figureSize(page, RESIZE_IDS.model);
     expect(standIn).toMatchObject({ modelHeight: 60, height: 60 });
     expect(standIn.factor).toBeCloseTo(60 / standIn.baseHeight, 6);
-    const person = await figureSize(page, RESIZE_IDS.person);
-    expect(person).toMatchObject({ modelHeight: null, factor: 1 });
-    expect(person.height).toBeCloseTo(PERSON_HEIGHT, 3);
-    // How far the stand-in is from standing on the floor (its hips height is the model's): measured,
-    // then undone. Reported in QA_REPORT, not a pass/fail condition.
-    const seededY = scene.mannequins[0]?.transform.position[1] ?? Number.NaN;
+    const aloneY = alone.mannequins[0]?.transform.position[1] ?? Number.NaN;
     await editor.selectInOutliner(RESIZE_IDS.model);
     await page.getByTestId("figure-drop-to-floor").click();
-    await expect
-      .poll(async () => (await figureById(editor, RESIZE_IDS.model)).transform.position[1])
-      .not.toBe(seededY);
+    await editor.waitForIdle();
     const groundedStandIn = (await figureById(editor, RESIZE_IDS.model)).transform.position[1];
     testInfo.annotations.push({
       type: "info",
-      description: `60 m stand-in mannequin without the file: Drop to floor moves it by ${(groundedStandIn - seededY).toFixed(3)} m (hips ${seededY} → ${groundedStandIn})`,
+      description: `60 m stand-in mannequin without the file: Drop to floor moves it by ${(groundedStandIn - aloneY).toFixed(3)} m (hips ${aloneY} → ${groundedStandIn})`,
     });
-    await editor.shortcut("ControlOrMeta+z");
-    await expect
-      .poll(async () => (await figureById(editor, RESIZE_IDS.model)).transform.position[1])
-      .toBe(seededY);
+    expect(
+      Math.abs(groundedStandIn - aloneY),
+      "the stand-in's feet on the floor",
+    ).toBeLessThanOrEqual(60 * 0.002);
 
-    // With the file: the model itself at 60 m, standing where the fixture put it (on the floor:
-    // Drop to floor leaves it within a millimetre per meter of height).
+    // Scene (b): the 1.7 m mannequin next to it; then, with the file, the model itself at 60 m,
+    // standing where the fixture put it (Drop to floor moves neither by more than 1 mm per meter).
+    const scene = RESIZE_SCENES.titanAndPerson();
+    await openGuestScene(editor, scene);
+    await expect.poll(() => modelStatus(page, RESIZE_MODEL.id)).toBe("missing");
+    const person = await figureSize(page, RESIZE_IDS.person);
+    expect(person).toMatchObject({ modelHeight: null, factor: 1 });
+    expect(person.height).toBeCloseTo(PERSON_HEIGHT, 3);
+    const seededY = scene.mannequins[0]?.transform.position[1] ?? Number.NaN;
     await reimportFigureModel(editor, RESIZE_IDS.model, RESIZE_MODEL);
     const titan = await figureSize(page, RESIZE_IDS.model);
     expect(titan).toMatchObject({ modelHeight: 60, height: 60 });
@@ -340,5 +342,65 @@ test.describe("Resize an imported model — QA (ADR-075)", () => {
     const updated = await signedInApi.api.get(fits.id);
     expect(updated.scene.version).toBe(SCENE_VERSION);
     expect(updated.scene.props[0]?.transform.position[0]).toBe(1);
+  });
+
+  test("RSZ-14 the figure's scale handle: Shift makes fine steps, Ctrl or Cmd rounds the size, and only model figures have it @p1", async ({
+    page,
+    editor,
+  }) => {
+    test.setTimeout(150_000);
+    await openGuestScene(editor, { ...makeScene(), mannequins: [modelFigure(1, 2, [0, 0])] });
+    await reimportFigureModel(editor, "fig_1", RESIZE_MODEL);
+    const height = async () => (await figureById(editor, "fig_1")).modelHeight ?? Number.NaN;
+    // The same framing before every drag (F), so the same pixels mean the same change.
+    const dragUp = async (pixels: number, modifier?: "Shift" | "ControlOrMeta") => {
+      await editor.shortcut("m");
+      await editor.selectInOutliner("fig_1");
+      await editor.shortcut("f");
+      await editor.waitForIdle();
+      const from = await editor.project({ kind: "scaleHandle" });
+      if (modifier) await page.keyboard.down(modifier);
+      await editor.drag(from, { x: from.x, y: from.y - pixels }, { steps: 10 });
+      if (modifier) await page.keyboard.up(modifier);
+      await editor.waitForIdle();
+    };
+    const undoTo = async (value: number) => {
+      await editor.shortcut("ControlOrMeta+z");
+      await expect.poll(height).toBe(value);
+    };
+
+    const start = await height();
+    await dragUp(60);
+    const plain = await height();
+    expect(plain, "a plain drag").toBeGreaterThan(start * 1.05);
+    await undoTo(start);
+
+    await dragUp(60, "Shift");
+    const fine = await height();
+    const rate = Math.log(fine / start) / Math.log(plain / start);
+    expect(rate, "Shift: a quarter of the rate").toBeGreaterThan(0.15);
+    expect(rate).toBeLessThan(0.35);
+    await undoTo(start);
+
+    await dragUp(60, "ControlOrMeta");
+    const round = await height();
+    expect(round, "Ctrl/Cmd: two significant digits").toBe(Number(round.toPrecision(2)));
+    expect(round).toBeGreaterThan(start);
+    await undoTo(start);
+
+    // Back to the mannequin: no handle (it resizes imported models only).
+    await editor.selectInOutliner("fig_1");
+    await page.getByTestId("figure-model-use-mannequin").click();
+    await expect.poll(async () => (await figureById(editor, "fig_1")).model).toBeUndefined();
+    await editor.shortcut("m");
+    await editor.waitForIdle();
+    expect(
+      await page.evaluate(() =>
+        (
+          window as unknown as { __artikin: { project(t: { kind: string }): unknown } }
+        ).__artikin.project({ kind: "scaleHandle" }),
+      ),
+      "no handle on the mannequin",
+    ).toBeNull();
   });
 });
