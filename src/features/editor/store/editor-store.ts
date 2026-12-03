@@ -42,9 +42,10 @@ import {
 } from "@/lib/mannequin/presets/figure-preset";
 import { DEFAULT_POSE_PRESET } from "@/lib/mannequin/presets/pose";
 import type { HandPreset, PosePreset } from "@/lib/mannequin/presets/types";
-import { clampProportion } from "@/lib/mannequin/proportions";
+import { DEFAULT_PROPORTIONS, clampProportion } from "@/lib/mannequin/proportions";
 import { DOF_INDEX, type Dof, type SemanticAngles, clampDof } from "@/lib/mannequin/rom";
-import { resolveFigureModel } from "@/lib/model-import/figure-model";
+import { sizeScale } from "@/lib/mannequin/size-scale";
+import { figureHeight, resolveFigureModel } from "@/lib/model-import/figure-model";
 import { propLowestPoint, propNameFromFileName, propReferenceSize, scaleForReferenceSize } from "@/lib/model-import/static-model";
 import { headingFrameToWorld } from "@/lib/pose-estimation/camera";
 import {
@@ -414,15 +415,26 @@ function nextName(existing: readonly string[], base: string): string {
   }
 }
 
-function freeSlotX(mannequins: readonly SceneMannequin[], near = 0): number {
-  for (let k = 0; k < 40; k++) {
-    const step = Math.ceil(k / 2) * (k % 2 === 1 ? 1 : -1);
-    const x = near + step * FIGURE_SPACING;
-    if (mannequins.every((m) => Math.hypot(m.transform.position[0] - x, m.transform.position[2]) > FIGURE_SPACING * 0.75)) {
-      return round(x);
-    }
+/**
+ * A free spot on the x axis near `near` for a figure `height` meters tall. Person-sized figures keep
+ * 0.6 m between their hips; larger ones as many times more as the larger of the two is (§9.14), and
+ * the search steps by the new figure's size, so a copy of a 60 m figure stands beside it.
+ */
+function freeSlotX(mannequins: readonly SceneMannequin[], near = 0, height = DEFAULT_PROPORTIONS.height): number {
+  const size = sizeScale(height);
+  const spacing = FIGURE_SPACING * size;
+  const placed = mannequins.map((m) => ({
+    x: m.transform.position[0],
+    z: m.transform.position[2],
+    clearance: FIGURE_SPACING * 0.75 * Math.max(size, sizeScale(figureHeight(m))),
+  }));
+  const widest = placed.reduce((w, p) => Math.max(w, p.clearance), 0);
+  const tries = 40 + 2 * Math.ceil(widest / spacing);
+  for (let k = 0; k < tries; k++) {
+    const x = near + Math.ceil(k / 2) * (k % 2 === 1 ? 1 : -1) * spacing;
+    if (placed.every((p) => Math.hypot(p.x - x, p.z) > p.clearance)) return round(x);
   }
-  return round(near + mannequins.length * FIGURE_SPACING);
+  return round(near + mannequins.length * spacing);
 }
 
 /** A free spot on the x axis (at depth `z`) near `nearX`, away from every figure and static model. */
@@ -748,7 +760,7 @@ export function createEditorStore(init: { document?: unknown; persistence?: Part
               locked: false,
               transform: {
                 ...src.transform,
-                position: [freeSlotX(scene.mannequins, src.transform.position[0]), src.transform.position[1], src.transform.position[2]],
+                position: [freeSlotX(scene.mannequins, src.transform.position[0], figureHeight(src)), src.transform.position[1], src.transform.position[2]],
               },
             };
             set({ scene: { ...scene, mannequins: [...scene.mannequins, copy] }, selection: { kind: "mannequin", mannequinId: id } });
@@ -779,7 +791,9 @@ export function createEditorStore(init: { document?: unknown; persistence?: Part
           setMannequinTransform: (id, patch) => {
             if (!guardPose(id)) return;
             updateMannequin(id, (m) => {
-              const position = (patch.position ?? m.transform.position).map((v) => round(v)) as Vec3;
+              // Within the scene bounds (±200 m), so the document stays valid wherever a drag ends.
+              const limit = SCENE_BOUNDS.maxPositionMeters;
+              const position = (patch.position ?? m.transform.position).map((v) => round(Math.max(-limit, Math.min(limit, v)))) as Vec3;
               const rotation = (patch.rotation ?? m.transform.rotation).map((v) => round(wrapDeg(v), 3)) as Vec3;
               if (JSON.stringify(position) === JSON.stringify(m.transform.position) && JSON.stringify(rotation) === JSON.stringify(m.transform.rotation)) {
                 return m;
@@ -1008,7 +1022,8 @@ export function createEditorStore(init: { document?: unknown; persistence?: Part
               if (idx < 0) return scene;
               const cur = scene.lights[idx];
               const next: SceneLight = { ...cur, ...patch };
-              if (patch.position) next.position = patch.position.map((v) => round(Math.max(-50, Math.min(50, v)))) as Vec3;
+              const limit = SCENE_BOUNDS.maxPositionMeters;
+              if (patch.position) next.position = patch.position.map((v) => round(Math.max(-limit, Math.min(limit, v)))) as Vec3;
               if (patch.intensity !== undefined) next.intensity = round(Math.min(1, Math.max(0, patch.intensity)), 4);
               if (patch.shadowSoftness !== undefined) next.shadowSoftness = round(Math.min(1, Math.max(0, patch.shadowSoftness)), 4);
               if (patch.colorTemperature !== undefined && patch.colorTemperature !== null) {

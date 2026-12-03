@@ -195,11 +195,14 @@ test.describe("Scale handle for imported models (ADR-075)", () => {
     expect(await figure(editor)).toEqual(before);
     expect((await editor.getHistory()).past).toBe(steps);
 
-    // Locked: the handle stays on screen, explains the lock and changes nothing.
+    // Locked: the handle stays on screen, explains the lock as soon as it is pressed and changes nothing.
     await editor.setLock("pose", true);
     const locked = await scaleHandle(editor);
-    await editor.drag(locked, { x: locked.x, y: locked.y - 120 });
+    await page.mouse.move(locked.x, locked.y);
+    await page.mouse.down();
     await expect(editor.toast("Pose locked — unlock to edit")).toBeVisible();
+    await page.mouse.move(locked.x, locked.y - 120, { steps: 6 });
+    await page.mouse.up();
     expect(await figure(editor)).toEqual(before);
     await editor.setLock("pose", false);
 

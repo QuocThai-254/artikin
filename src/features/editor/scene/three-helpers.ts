@@ -29,9 +29,17 @@ export function fovFromFocalLength(mm: number): number {
 export function applyLens(camera: THREE.Camera, focalLengthMm: number) {
   if (!(camera instanceof THREE.PerspectiveCamera)) return;
   camera.fov = fovFromFocalLength(focalLengthMm);
-  camera.near = 0.03;
-  camera.far = 300;
   camera.updateProjectionMatrix();
+}
+
+/** Sets a perspective camera's clip planes; true when they changed (by more than 0.1 %). */
+export function setClipPlanes(camera: THREE.Camera, near: number, far: number): boolean {
+  if (!(camera instanceof THREE.PerspectiveCamera)) return false;
+  if (Math.abs(camera.near - near) <= near * 1e-3 && Math.abs(camera.far - far) <= far * 1e-3) return false;
+  camera.near = near;
+  camera.far = far;
+  camera.updateProjectionMatrix();
+  return true;
 }
 
 /** Update the per-figure highlight uniforms; returns true when something changed. */

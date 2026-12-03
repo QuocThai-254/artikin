@@ -4,7 +4,7 @@ import { useEffect } from "react";
 import { toast } from "sonner";
 
 import { useEditorStore } from "../store/context";
-import type { EditorDialog, EditorStore, ViewPreset } from "../store/editor-store";
+import type { EditorDialog, EditorStore, Notice, ViewPreset } from "../store/editor-store";
 
 const VIEW_KEYS: Record<string, ViewPreset> = { "1": "front", "2": "back", "3": "left", "4": "right", "5": "top" };
 
@@ -112,18 +112,61 @@ export function useEditorShortcuts(onSave?: () => void) {
   }, [store, onSave]);
 }
 
+/** sonner removes a closing toast 200 ms after its exit animation starts; this adds a margin. */
+export const TOAST_EXIT_MS = 300;
+
+/**
+ * Shows store notices as toasts (lock confirmations, refused actions): one toast per group (or per
+ * message), updated in place while it is on screen. A notice that arrives while that toast is
+ * closing would be updated into the leaving toast and never show, so it waits until the toast is
+ * gone and then appears as a new toast. Returns the unsubscribe function.
+ */
+export function bridgeNoticeToasts(store: EditorStore): () => void {
+  let last = store.getState().notice?.id ?? 0;
+  const shown = new Map<string, { id: string; closingSince?: number }>();
+  const waiting = new Map<string, ReturnType<typeof setTimeout>>();
+  const show = (key: string, n: Notice, id: string) => {
+    const entry: { id: string; closingSince?: number } = { id };
+    shown.set(key, entry);
+    const closing = () => {
+      if (shown.get(key) === entry) entry.closingSince = Date.now();
+    };
+    const options = { id, onAutoClose: closing, onDismiss: closing };
+    if (n.tone === "warning") toast.warning(n.message, options);
+    else toast(n.message, options);
+  };
+  const unsubscribe = store.subscribe((state) => {
+    const n = state.notice;
+    if (!n || n.id === last) return;
+    last = n.id;
+    const key = n.group ? `notice-${n.group}` : `notice-${n.message}`;
+    clearTimeout(waiting.get(key));
+    waiting.delete(key);
+    const current = shown.get(key);
+    if (current?.closingSince === undefined) {
+      show(key, n, current?.id ?? key);
+      return;
+    }
+    const id = `${key}-${n.id}`;
+    const wait = current.closingSince + TOAST_EXIT_MS - Date.now();
+    if (wait <= 0) show(key, n, id);
+    else
+      waiting.set(
+        key,
+        setTimeout(() => {
+          waiting.delete(key);
+          show(key, n, id);
+        }, wait),
+      );
+  });
+  return () => {
+    unsubscribe();
+    for (const timer of waiting.values()) clearTimeout(timer);
+  };
+}
+
 /** Bridge store notices to toasts (lock confirmations, refused actions). */
 export function useNoticeToasts() {
   const store = useEditorStore();
-  useEffect(() => {
-    let last = store.getState().notice?.id ?? 0;
-    return store.subscribe((state) => {
-      const n = state.notice;
-      if (!n || n.id === last) return;
-      last = n.id;
-      const id = n.group ? `notice-${n.group}` : `notice-${n.message}`;
-      if (n.tone === "warning") toast.warning(n.message, { id });
-      else toast(n.message, { id });
-    });
-  }, [store]);
+  useEffect(() => bridgeNoticeToasts(store), [store]);
 }

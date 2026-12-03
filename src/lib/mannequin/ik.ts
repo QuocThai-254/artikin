@@ -11,6 +11,7 @@ import { BONE_PARENT, type HumanBoneName, type PosableBoneName } from "./bones";
 import { type FkResult, type RootTransform, forwardKinematics } from "./kinematics";
 import { type Pose, type Side, getAngles, setBoneAngles } from "./pose-math";
 import { type SkeletonLayout } from "./proportions";
+import { layoutScale } from "./size-scale";
 import {
   type Quat,
   type Vec3,
@@ -63,7 +64,7 @@ export interface IkChain {
 
 export interface IkOptions {
   iterations?: number;
-  /** Stop when the effector is closer than this (meters). */
+  /** Stop when the effector is closer than this (meters; default 1.5 mm × the figure's size scale). */
   tolerance?: number;
   /** Largest change of one DOF per iteration (degrees). */
   maxStepDeg?: number;
@@ -186,7 +187,7 @@ export function solveIk(
   options: IkOptions = {},
 ): IkResult {
   const iterations = options.iterations ?? 20;
-  const tolerance = options.tolerance ?? 0.0015;
+  const tolerance = options.tolerance ?? 0.0015 * layoutScale(layout);
   const maxStep = options.maxStepDeg ?? 30;
   if (!target.every(Number.isFinite) || chain.links.length === 0) {
     return { pose: { ...pose }, error: Number.POSITIVE_INFINITY, iterations: 0 };
@@ -280,7 +281,7 @@ export function ikHandleLocal(layout: Readonly<SkeletonLayout>, handle: IkHandle
     case "rightFoot":
       return { bone: handle, local: [0, -0.45 * d.foot.ankleHeight, 0.3 * layout.lengths[handle]] };
     case "head":
-      return { bone: "head", local: [0, 0.3 * d.headHeight, 0.5 * d.headDepth + 0.25] };
+      return { bone: "head", local: [0, 0.3 * d.headHeight, 0.5 * d.headDepth + 0.25 * layoutScale(layout)] };
   }
 }
 
@@ -328,6 +329,6 @@ export function headLookChain(layout: Readonly<SkeletonLayout>, fk: Readonly<FkR
   const base = ikChainFor(layout, "head");
   const eye: Vec3 = [0, 0.3 * layout.dims.headHeight, 0];
   const eyeWorld = vecAdd(fk.positions.head, quatRotateVec3(fk.orientations.head, eye));
-  const dist = Math.max(0.2, vecLength(vecSub(target, eyeWorld)));
+  const dist = Math.max(0.2 * layoutScale(layout), vecLength(vecSub(target, eyeWorld)));
   return { ...base, effectorLocal: [0, eye[1], dist] };
 }

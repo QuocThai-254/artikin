@@ -11,9 +11,11 @@ import type { HumanBoneName } from "@/lib/mannequin/bones";
 import { forwardKinematics, rootTransformOf } from "@/lib/mannequin/kinematics";
 import { BONE_INDEX } from "@/lib/mannequin/mesh/build";
 import { posedPositions } from "@/lib/mannequin/mesh/skin";
-import { resolveFigureModel } from "@/lib/model-import/figure-model";
+import { sizeScale } from "@/lib/mannequin/size-scale";
+import { figureHeight, resolveFigureModel } from "@/lib/model-import/figure-model";
 import { type SceneMannequin, type Vec3, createDefaultScene } from "@/lib/scene";
 import type { EditorState } from "../store/editor-store";
+import { sceneScale } from "./scene-scale";
 
 type Direction = Readonly<Vec3>;
 
@@ -283,7 +285,8 @@ function figureSets(mannequins: readonly SceneMannequin[]): FramingSet[] {
   for (const m of mannequins) {
     const vertices = posedVertices(m);
     sets.push({ points: vertices, limits: uniformLimits(FIGURE_FRAME_LIMIT) });
-    pads.push(...floorContact(vertices, FLOOR_CONTACT_PAD));
+    // The floor around a 60 m figure is as many times wider (§9.14); 1 for person-sized figures.
+    pads.push(...floorContact(vertices, FLOOR_CONTACT_PAD * sizeScale(figureHeight(m))));
   }
   if (pads.length > 0) sets.push({ points: pads, limits: uniformLimits(FIGURE_FRAME_LIMIT), pivot: false });
   return sets;
@@ -307,19 +310,18 @@ export function framingSets(
   viewport: FramingViewport,
 ): FramingSet[] {
   const { scene, selection } = state;
+  // Bulbs are drawn larger in scenes of larger-than-life objects (§9.14).
+  const bulbSize = sceneScale(scene).up;
   if (scope === "selection" && selection.kind !== "none") {
     if (selection.kind === "light") {
       const l = scene.lights.find((x) => x.id === selection.lightId);
       if (!l) return [];
+      const half = LIGHT_FRAME_HALF * bulbSize;
       const corners: number[] = [];
       for (const dx of [-1, 1]) {
         for (const dy of [-1, 1]) {
           for (const dz of [-1, 1]) {
-            corners.push(
-              l.position[0] + dx * LIGHT_FRAME_HALF,
-              l.position[1] + dy * LIGHT_FRAME_HALF,
-              l.position[2] + dz * LIGHT_FRAME_HALF,
-            );
+            corners.push(l.position[0] + dx * half, l.position[1] + dy * half, l.position[2] + dz * half);
           }
         }
       }
@@ -338,7 +340,7 @@ export function framingSets(
     for (const l of scene.lights) {
       if (!l.visible) continue;
       const [x, y, z] = l.position;
-      bulbs.push(x, y + BULB_TOP, z, x, y - BULB_BOTTOM, z);
+      bulbs.push(x, y + BULB_TOP * bulbSize, z, x, y - BULB_BOTTOM * bulbSize, z);
     }
     if (bulbs.length > 0) {
       const side = edgeLimit(BULB_EDGE_PX, viewport.width);

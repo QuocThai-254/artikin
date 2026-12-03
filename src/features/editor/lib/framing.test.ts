@@ -13,6 +13,7 @@ import {
   isFactoryCameraPlacement,
   uniformLimits,
 } from "./framing";
+import { cameraLimits, sceneScale } from "./scene-scale";
 
 type V = readonly [number, number, number];
 type View = { position: V; target: V };
@@ -228,6 +229,43 @@ describe("editor framing", () => {
     expect(framingSets(s(), "default", { width: 800, height: 600 })).toHaveLength(2); // figure + floor contact
     s().setMannequinVisible(s().scene.mannequins[0].id, false);
     expect(framingSets(s(), "figures", { width: 800, height: 600 })).toEqual([]);
+  });
+
+  it("frames a 60 m figure like a person: head-to-toe, with as much floor below its feet (SCALE-08)", () => {
+    const viewport = { width: 720, height: 687 };
+    const aspect = viewport.width / viewport.height;
+    const person = state();
+    // A figure showing a model resized to 60 m (the mannequin stands in while the file isn't here).
+    const store = createEditorStore();
+    const id = store.getState().scene.mannequins[0].id;
+    store.getState().setMannequinModel(id, { source: "local", id: "a".repeat(64), name: "giant.vrm", format: "vrm" });
+    store.getState().setFigureModelHeight(id, 60);
+    const giant = store.getState();
+    expect(giant.scene.mannequins[0].modelHeight).toBe(60);
+    const look = (s: typeof person) => {
+      const limits = cameraLimits(sceneScale(s.scene));
+      const [figure, floor] = framingSets(s, "figures", viewport);
+      const view = fitView({
+        sets: framingSets(s, "figures", viewport),
+        direction: clampPolar([0, 0.08, 1], 0.05),
+        fovDeg: FOV_50,
+        aspect,
+        minDistance: limits.frameMinDistance,
+        maxDistance: limits.maxDistance,
+      });
+      if (!view) throw new Error("no fit");
+      const body = extent(ndc(view, FOV_50, aspect, figure.points));
+      const contact = extent(ndc(view, FOV_50, aspect, floor.points));
+      return { view, body, strip: body.bottom - contact.bottom, maxDistance: limits.maxDistance };
+    };
+    const small = look(person);
+    const big = look(giant);
+    for (const side of [-big.body.left, big.body.right, -big.body.bottom, big.body.top]) expect(side).toBeLessThanOrEqual(FIGURE_FRAME_LIMIT + EPS);
+    expect((big.body.top - big.body.bottom) / 2, "the giant fills the height").toBeGreaterThan(0.75);
+    expect(distanceOf(big.view)).toBeLessThanOrEqual(big.maxDistance);
+    expect(distanceOf(big.view) / distanceOf(small.view)).toBeGreaterThan(20);
+    expect(big.strip / small.strip, "floor below the feet, relative to the figure").toBeGreaterThan(0.5);
+    expect(big.strip / small.strip).toBeLessThan(2);
   });
 });
 

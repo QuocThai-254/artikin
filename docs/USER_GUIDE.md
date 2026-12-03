@@ -822,6 +822,26 @@ More than two shadow-casting lights can slow rendering down, and Artikin warns y
 a third. **Shadow quality** (Scene settings → **Lighting**) sets how detailed all shadows are:
 **Low**, **Medium** or **High**.
 
+### Light giant and tiny scenes
+
+<!-- keywords: giant, titan, tall model, 60 m, tiny model, small model, scale, big scene, far bulb, dark scene, shadow at the feet -->
+
+When a model's **Height** is far beyond human size (up to 60 m) or far below it (down to 0.3 m), the
+editor adapts the camera, the floor, the grid and the bulbs to the scene:
+
+- You can zoom out until the tallest model fits and zoom in close to the smallest one.
+- Bulbs look bigger when you view them from far away, so they stay easy to see and drag.
+- In a scene with a giant, a bulb far from everything gets brighter, so it still lights its nearest
+  model, and a bulb far from the people gets more detailed shadows, so their shadows stay at their
+  feet.
+
+The editor never moves your lights: after you enlarge a model, a bulb can end up inside it. Drag the
+bulb out, or type its position in the light's properties.
+
+People more than about 100 m from the only shadow-casting bulb, or on a device whose **Rendering
+quality** (Scene settings → **Display**) is **Balanced** or **Low**, get softer, lighter shadows. For
+crisp shadows, add a second shadow-casting bulb near the people.
+
 ### Turn off, hide or delete a light
 
 <!-- keywords: switch off light, turn light off, hide light, remove light, delete bulb -->

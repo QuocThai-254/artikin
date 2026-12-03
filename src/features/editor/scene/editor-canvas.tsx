@@ -4,6 +4,7 @@ import { Canvas, events as pointerEvents } from "@react-three/fiber";
 import { useEffect, useMemo } from "react";
 import * as THREE from "three";
 import { QUALITY_PROFILES } from "../lib/render-quality";
+import { CAMERA_FAR, CAMERA_NEAR } from "../lib/scene-scale";
 import { useRenderQuality } from "../lib/view-prefs";
 import { useEditorStore } from "../store/context";
 import { AdaptiveResolution, GestureTracking } from "./adaptive-resolution";
@@ -21,11 +22,13 @@ import { StaticModels } from "../model-import/static/static-models";
 import { OverlayProgramCache } from "./overlay-program-cache";
 import { RigRegistry, RigRegistryProvider } from "./rig-registry";
 import { ShadowCache } from "./shadow-cache";
-import { patchPointShadowSampling } from "./shadow-sampling";
+import { patchPointShadowBias, patchPointShadowSampling } from "./shadow-sampling";
 import { fovFromFocalLength } from "./three-helpers";
 
-// Smooth point-light penumbrae (before any shader compiles; this module only loads in the browser).
+// Smooth point-light penumbrae and size-independent shadow biases (before any shader compiles; this
+// module only loads in the browser).
 patchPointShadowSampling();
+patchPointShadowBias();
 
 /**
  * R3F pointer events that skip hover picking while a drag or an orbit holds the pointer: those moves
@@ -70,7 +73,7 @@ export function EditorCanvas() {
       dpr={[0.5, profile.maxPixelRatio]}
       events={events}
       gl={{ antialias: profile.antialias, alpha: true, powerPreference: "high-performance" }}
-      camera={{ position: initialCamera.position, fov: fovFromFocalLength(initialCamera.focalLength), near: 0.03, far: 300 }}
+      camera={{ position: initialCamera.position, fov: fovFromFocalLength(initialCamera.focalLength), near: CAMERA_NEAR, far: CAMERA_FAR }}
       onCreated={({ gl }) => {
         gl.toneMapping = THREE.NeutralToneMapping;
         gl.toneMappingExposure = 1;

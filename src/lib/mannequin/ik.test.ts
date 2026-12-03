@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { scaleSkeletonLayout } from "@/lib/model-import/figure-scale";
 import { IK_HANDLE_IDS, headLookChain, ikChainFor, ikHandleLocal, solveIk } from "./ik";
 import { IDENTITY_ROOT, bonePoint, forwardKinematics } from "./kinematics";
 import { type Pose, isPoseWithinLimits } from "./pose-math";
@@ -97,5 +98,14 @@ describe("IK solver", () => {
     const face = quatRotateVec3(forwardKinematics(layout, res.pose).orientations.head, [0, 0, 1]);
     expect(face[0]).toBeGreaterThan(0.5);
     expect(isPoseWithinLimits(res.pose)).toBe(true);
+  });
+
+  it("keeps the head look handle in front of the face on a 60 m figure (SCALE-05)", () => {
+    // Distance from the face to the look handle, in head heights.
+    const clearance = (l: typeof layout) => (ikHandleLocal(l, "head").local[2] - 0.5 * l.dims.headDepth) / l.dims.headHeight;
+    const giant = scaleSkeletonLayout(layout, 60 / layout.proportions.height);
+    expect(clearance(layout)).toBeCloseTo(0.25 / layout.dims.headHeight, 9);
+    expect(clearance(giant)).toBeGreaterThan(0.6 * clearance(layout));
+    expect(clearance(giant)).toBeLessThan(clearance(layout));
   });
 });

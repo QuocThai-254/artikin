@@ -7,7 +7,7 @@ import { MATERIAL_DEFAULT_COLORS } from "@/lib/mannequin/presets/body";
 import { HAND_FIST } from "@/lib/mannequin/presets/hand";
 import { POSE_SIT_ON_CHAIR, POSE_T_POSE } from "@/lib/mannequin/presets/pose";
 import { fitPoseFromKeypoints, synthesizeDetection } from "@/lib/pose-estimation";
-import { type Vec3, createDefaultScene } from "@/lib/scene";
+import { type Vec3, createDefaultScene, parseScene } from "@/lib/scene";
 import { VIEW_LOCKED_NOTICE, createEditorStore, subscribeToDocument } from "./editor-store";
 
 /**
@@ -336,6 +336,32 @@ describe("editor store", () => {
     for (const [lock, unlock] of [poseLock, figureLock]) holds(lock, unlock, () => s().redo(), { model: first, modelHeight: 12 });
     s().redo();
     expect(figure()).toMatchObject({ model: second, modelHeight: 12 });
+  });
+
+  it("places a new figure and a copy clear of a 60 m figure (SCALE-06)", () => {
+    const { s, figId } = setup();
+    s().setMannequinModel(figId, { source: "local", id: "ab".repeat(32), name: "titan.vrm", format: "vrm" });
+    s().setFigureModelHeight(figId, 60);
+    const at = (id: string | null) => s().scene.mannequins.find((m) => m.id === id)?.transform.position ?? [0, 0, 0];
+    const giant = at(figId);
+    const clearance = 0.6 * (60 / 2.2);
+    const added = s().addMannequin();
+    expect(Math.hypot(at(added)[0] - giant[0], at(added)[2] - giant[2]), "a person next to the giant").toBeGreaterThan(clearance);
+    const copy = s().duplicateMannequin(figId);
+    expect(Math.abs(at(copy)[0] - giant[0]), "the giant's copy beside it").toBeGreaterThan(clearance);
+    expect(Math.abs(at(copy)[0] - at(added)[0])).toBeGreaterThan(clearance);
+    // Person-sized figures keep their usual 0.8 m steps.
+    const other = s().addMannequin();
+    expect(Math.abs(at(other)[0] - at(added)[0])).toBeCloseTo(0.8, 6);
+  });
+
+  it("keeps figures and bulbs within the scene bounds of ±200 m (SCALE-07)", () => {
+    const { s, figId, lightId } = setup();
+    s().updateLight(lightId, { position: [500, 150, -300.5] });
+    expect(s().scene.lights[0].position).toEqual([200, 150, -200]);
+    s().setMannequinTransform(figId, { position: [-250, 31, 120] });
+    expect(s().scene.mannequins[0].transform.position).toEqual([-200, 31, 120]);
+    expect(parseScene(s().getDocument()).ok, "the document stays valid").toBe(true);
   });
 
   it("enforces the 8-figure and 4-light limits", () => {

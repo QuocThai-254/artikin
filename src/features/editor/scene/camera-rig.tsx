@@ -12,10 +12,12 @@ import {
   framingSets,
   isFactoryCameraPlacement,
 } from "../lib/framing";
+import { cameraLimits, cameraNear } from "../lib/scene-scale";
+import { useSceneScale } from "../hooks/use-scene-scale";
 import { useEditor, useEditorStore } from "../store/context";
 import type { EditorState, ViewPreset } from "../store/editor-store";
 import { useInteraction } from "./interaction";
-import { applyLens, fovFromFocalLength } from "./three-helpers";
+import { applyLens, fovFromFocalLength, setClipPlanes } from "./three-helpers";
 
 /** drei's `OrbitControls` instance type (three-stdlib), without importing the transitive package. */
 type OrbitControlsImpl = ComponentRef<typeof OrbitControls>;
@@ -42,12 +44,8 @@ function prefersReducedMotion(): boolean {
 const TURNTABLE_SECONDS = 30;
 const UP = new THREE.Vector3(0, 1, 0);
 const DAMPING = 0.14;
-/** Orbit limits. Framing uses the same ones, so the controls never alter a framed view. */
+/** Polar limit of the orbit. Framing uses the orbit's limits, so the controls never alter a framed view. */
 const MIN_POLAR = 0.05;
-const MIN_DISTANCE = 0.3;
-const MAX_DISTANCE = 30;
-/** Framing never brings the camera closer than this to its target (m). */
-const FRAME_MIN_DISTANCE = 0.35;
 
 type StoredCamera = { readonly position: readonly [number, number, number]; readonly target: readonly [number, number, number] };
 interface HeldCamera {
@@ -134,6 +132,9 @@ export function CameraRig() {
   const turntable = useEditor((s) => s.turntable);
   const command = useEditor((s) => s.cameraCommand);
   const viewLocked = useEditor((s) => s.scene.lock.view);
+  // Clip planes, orbit and framing distances follow the size of the scene (ARCHITECTURE §9.14).
+  const scale = useSceneScale();
+  const limits = cameraLimits(scale);
   const animation = useRef<{ from: THREE.Vector3; to: THREE.Vector3; fromT: THREE.Vector3; toT: THREE.Vector3; start: number; ms: number } | null>(null);
   const turntableMoved = useRef(false);
   const held = useRef<HeldCamera | null>(null);
@@ -175,8 +176,8 @@ export function CameraRig() {
       direction: clampPolar(direction, MIN_POLAR),
       fovDeg: camera.fov,
       aspect: canvas.width / canvas.height,
-      minDistance: FRAME_MIN_DISTANCE,
-      maxDistance: MAX_DISTANCE,
+      minDistance: limits.frameMinDistance,
+      maxDistance: limits.maxDistance,
     });
     return fit && { position: new THREE.Vector3(...fit.position), target: new THREE.Vector3(...fit.target) };
   };
@@ -338,6 +339,8 @@ export function CameraRig() {
   useFrame((_, delta) => {
     const a = animation.current;
     const c = controlsRef.current;
+    // Near/far planes for the orbit distance and the scene's size (set before this frame renders).
+    if (c) setClipPlanes(camera, cameraNear(scale, camera.position.distanceTo(c.target)), limits.far);
     if (c && viewLocked) {
       if (holdCamera(camera, c, store.getState().camera, held)) invalidate();
       return;
@@ -385,8 +388,8 @@ export function CameraRig() {
       enableZoom={!viewLocked}
       enablePan={!viewLocked}
       dampingFactor={viewLocked ? 1 : DAMPING}
-      minDistance={MIN_DISTANCE}
-      maxDistance={MAX_DISTANCE}
+      minDistance={limits.minDistance}
+      maxDistance={limits.maxDistance}
       minPolarAngle={MIN_POLAR}
       maxPolarAngle={Math.PI - MIN_POLAR}
       zoomSpeed={0.9}
