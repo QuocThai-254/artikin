@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { writeFileSync } from "node:fs";
 
-import type { Page } from "@playwright/test";
+import type { Browser, Page } from "@playwright/test";
 
 import { groundedHipsHeight } from "@/lib/mannequin/figure-model";
 import { POSE_PRESETS } from "@/lib/mannequin/presets/pose";
@@ -13,14 +13,18 @@ import {
   fixtureRigSource,
   generateHumanoidFile,
 } from "@/lib/model-import/testing/humanoid-fixture";
-import type { SceneDocument } from "@/lib/scene";
+import { SCENE_VERSION, type SceneDocument } from "@/lib/scene";
 
+import { ArtikinApi, expectApiError, expectJson } from "../fixtures/api-client";
 import { FEATURES, type FeatureName, requireFeatures } from "../fixtures/features";
 import { ROM_LIMITS } from "../fixtures/rom-limits";
+import { RUNTIME } from "../fixtures/runtime";
 import { makeScene } from "../fixtures/scenes";
 import { expect, test } from "../fixtures/test";
+import { nextClientIp, type TestUser } from "../fixtures/users";
 import { expectWithinRom, omitCamera } from "../helpers/doc";
-import { type EditorPage, GUEST_DRAFT_KEY } from "../helpers/editor";
+import { EditorPage, GUEST_DRAFT_KEY } from "../helpers/editor";
+import { ConsoleGuard, NetworkGuard } from "../helpers/guards";
 import {
   recordPatches,
   scenePatches,
@@ -547,5 +551,214 @@ test.describe("Import your own model", () => {
     );
     expect(stored).toEqual({ meta: buffer.length, file: buffer.length });
     expectNoModelBytes(bodies, model);
+  });
+});
+
+/** Gate on S6's `modelResize` flag; until it exists, run only when forced through E2E_FEATURES. */
+function requireModelResize(): void {
+  requireModelImport();
+  const flag = "modelResize";
+  if (flag in FEATURES) {
+    requireFeatures(flag as unknown as FeatureName);
+    return;
+  }
+  const forced = (process.env.E2E_FEATURES ?? "").split(",").map((name) => name.trim());
+  test.fixme(
+    !forced.includes("all") && !forced.includes(flag),
+    "Awaiting resizing imported models (S8, ADR-075) and the modelResize flag",
+  );
+}
+
+/** A figure's size as the editor uses it (`window.__artikinModelImport.figure`, ADR-075). */
+interface FigureSize {
+  modelHeight: number | null;
+  baseHeight: number;
+  factor: number;
+  height: number;
+  joints: Record<string, [number, number, number]>;
+}
+
+async function figureSize(page: Page, id = FIGURE): Promise<FigureSize> {
+  const size = await page.evaluate((figureId) => {
+    const hook = (
+      window as unknown as {
+        __artikinModelImport?: { figure(id: string): FigureSize | null };
+      }
+    ).__artikinModelImport;
+    return hook ? hook.figure(figureId) : null;
+  }, id);
+  expect(size, `size of ${id}`).not.toBeNull();
+  return size as FigureSize;
+}
+
+/** Every joint of `after` is the same joint of `before` scaled by `factor` about the floor point. */
+function expectScaledJoints(
+  before: FigureSize,
+  after: FigureSize,
+  factor: number,
+  [x, z]: [number, number],
+): void {
+  for (const [bone, [bx, by, bz]] of Object.entries(before.joints)) {
+    const expected = [x + factor * (bx - x), factor * by, z + factor * (bz - z)];
+    const actual = after.joints[bone];
+    expect(actual, bone).toBeDefined();
+    actual?.forEach((value, axis) =>
+      expect(value, `${bone}[${axis}]`).toBeCloseTo(expected[axis] ?? Number.NaN, 2),
+    );
+  }
+}
+
+/**
+ * The renderer draws the figure at its size: the pixel at each bone's scaled position hits that
+ * bone of the figure (`project` checks the rendered rig's pick shapes, not the kinematics).
+ */
+async function expectDrawnAtScale(editor: EditorPage): Promise<void> {
+  await editor.zoomOutUntilVisible({ kind: "bone", mannequinId: FIGURE, bone: "head" });
+  for (const bone of ["chest", "rightLowerLeg"] as const) {
+    await editor.projectFromSomeView({ kind: "bone", mannequinId: FIGURE, bone });
+  }
+}
+
+/** Another browser (empty storage) signed in as the same user, with the fixtures' guards. */
+async function openOtherDevice(browser: Browser, user: TestUser) {
+  const context = await browser.newContext({
+    baseURL: RUNTIME.baseURL,
+    viewport: { width: 1280, height: 800 },
+    deviceScaleFactor: 1,
+    extraHTTPHeaders: { "x-forwarded-for": nextClientIp() },
+  });
+  const network = new NetworkGuard();
+  await network.attach(context);
+  await expectJson(
+    await new ArtikinApi(context.request, RUNTIME.baseURL).signIn(user.email, user.password),
+    200,
+  );
+  const page = await context.newPage();
+  const consoleErrors = new ConsoleGuard();
+  consoleErrors.attach(page);
+  return {
+    page,
+    editor: new EditorPage(page),
+    async close() {
+      await context.close();
+      expect(network.blocked, "requests to hosts other than localhost (CMP-05)").toEqual([]);
+      expect(consoleErrors.unexpected(), "unexpected console errors (OBS-01)").toEqual([]);
+    },
+  };
+}
+
+const RELOAD_FOR_RESIZED_MODELS =
+  "This workspace now has resized imported models, which this page can't show. Reload the page to keep editing; your latest changes in this tab weren't saved.";
+
+test.describe("Resize an imported model (ADR-075)", () => {
+  test.beforeEach(() => requireModelResize());
+
+  test("RSZ-01 the whole model scales evenly with its height: joints, floor, drawing, undo and lock @p0", async ({
+    page,
+    editor,
+  }) => {
+    await editor.openGuest();
+    await importOnFigure(editor);
+    const before = await figureSize(page);
+    expect(before).toMatchObject({ modelHeight: null, factor: 1 });
+    expect(before.baseHeight).toBeCloseTo(1.6, 1);
+    const [x, , z] = (await figure(editor)).transform.position;
+    const steps = (await editor.getHistory()).past;
+
+    await editor.setNumber("figure-model-height-input", 6);
+    await expect.poll(async () => (await figure(editor)).modelHeight).toBe(6);
+    const factor = 6 / before.baseHeight;
+    const after = await figureSize(page);
+    expect(after).toMatchObject({ modelHeight: 6, height: 6 });
+    expect(after.factor).toBeCloseTo(factor, 6);
+    // Uniform about the floor point: proportions, pose and the feet on the floor are kept.
+    expectScaledJoints(before, after, factor, [x, z]);
+    expect((await editor.getHistory()).past, "one undo step").toBe(steps + 1);
+    await expect(page.getByRole("slider", { name: /Height/ })).toHaveAttribute(
+      "aria-valuetext",
+      "6.00 m",
+    );
+    await expectDrawnAtScale(editor);
+
+    await editor.shortcut("Control+z");
+    await expect.poll(async () => (await figure(editor)).modelHeight).toBeUndefined();
+    expectScaledJoints(before, await figureSize(page), 1, [x, z]);
+    await editor.shortcut("Control+Shift+z");
+    await expect.poll(async () => (await figure(editor)).modelHeight).toBe(6);
+
+    await page.getByTestId("figure-model-height-reset").click();
+    await expect.poll(async () => (await figure(editor)).modelHeight).toBeUndefined();
+    await expect(page.getByTestId("figure-model-height-reset")).toBeDisabled();
+
+    await editor.setLock("pose", true);
+    await editor.selectInOutliner(FIGURE);
+    await expect(page.getByTestId("figure-model-height-input")).toBeDisabled();
+    await expect(page.getByRole("slider", { name: /Height/ })).toHaveAttribute("data-disabled", "");
+    await editor.setLock("pose", false);
+    await editor.selectInOutliner(FIGURE);
+    await expect(page.getByTestId("figure-model-height-input")).toBeEnabled();
+  });
+
+  test("RSZ-02 the height is saved with the workspace, reloads, and a device without the file draws the mannequin at that height @p0", async ({
+    page,
+    browser,
+    signedInPage,
+    editor,
+  }) => {
+    requireFeatures("cloudEditor", "autosave");
+    test.setTimeout(180_000);
+    const { id } = await signedInPage.api.create();
+    await editor.openWorkspace(id);
+    await importOnFigure(editor);
+    await editor.setNumber("figure-model-height-input", 4.5);
+    await expect.poll(async () => (await figure(editor)).modelHeight).toBe(4.5);
+    await waitForSaved(editor, 30_000);
+    const stored = await signedInPage.api.get(id);
+    expect(stored.scene.version).toBe(SCENE_VERSION);
+    expect(stored.scene.mannequins[0]).toMatchObject({ modelHeight: 4.5, model: { id: VRM.id } });
+    expectReferenceOnly(stored.scene);
+
+    await page.reload();
+    await editor.waitForReady();
+    await expect.poll(() => modelStatus(page, VRM.id)).toBe("ready");
+    expect(await figureSize(page)).toMatchObject({ modelHeight: 4.5, height: 4.5 });
+    await expectDrawnAtScale(editor);
+
+    // Another browser of the account, which never had the file (no account copy was kept).
+    const other = await openOtherDevice(browser, signedInPage.user);
+    try {
+      await other.editor.openWorkspace(id);
+      await expect.poll(() => modelStatus(other.page, VRM.id)).toBe("missing");
+      const fallback = await figureSize(other.page);
+      expect(fallback).toMatchObject({ modelHeight: 4.5, height: 4.5 });
+      expect(fallback.factor).toBeCloseTo(4.5 / fallback.baseHeight, 6);
+      await expectDrawnAtScale(other.editor);
+    } finally {
+      await other.close();
+    }
+  });
+
+  test("RSZ-03 a page still running scene v2 can't save over a resized model @p1", async ({
+    signedInPage,
+  }) => {
+    requireFeatures("workspaceApi");
+    const scene = makeScene();
+    const resized = scene.mannequins[0];
+    if (!resized) throw new Error("scene without a figure");
+    resized.model = { source: "local", id: VRM.id, name: VRM.file.name, format: "vrm" };
+    resized.modelHeight = 12;
+    const created = await signedInPage.api.create({ scene });
+    const older = { ...makeScene(), version: 2 };
+    for (const body of [{ scene: older }, { scene: older, baseUpdatedAt: created.updatedAt }]) {
+      const refused = await expectApiError(
+        await signedInPage.api.raw("PATCH", `/api/workspaces/${created.id}`, { data: body }),
+        400,
+        "VALIDATION_ERROR",
+      );
+      expect(refused.error.message).toBe(RELOAD_FOR_RESIZED_MODELS);
+    }
+    const kept = await signedInPage.api.get(created.id);
+    expect(kept.scene.mannequins[0]?.modelHeight).toBe(12);
+    expect(kept.updatedAt).toBe(created.updatedAt);
   });
 });
