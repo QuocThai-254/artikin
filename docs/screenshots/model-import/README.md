@@ -33,3 +33,13 @@ skeleton (`generateHumanoidFile(…, { skeleton: false })`).
 | `11-static-model-offer.png` | Import dialog after a file without a skeleton: the error says why it can't be posed, and the offer to import it as a static model | `model-import-error`, `model-import-static-offer`, `model-import-static` |
 | `12-static-model-placed.png` | The static model moved, turned and resized: Move tool, selection box, floor turn ring; its panel (placement, rotation, hide, lock, duplicate, delete); the status bar names it and the Shift hint | `prop-panel`, `prop-position-*`, `prop-rotation-*`, `prop-size-input`, `status-hint` |
 | `13-static-model-missing-file.png` | A workspace opened where the file isn't (not on this device, not in the account): a box with the model's name and "Not on this device" in its place, the notice and "Re-import the file…" | `static-model-placeholder`, `prop-model-missing`, `prop-model-reimport` |
+
+## Resized imported model (ADR-075)
+
+Captured at 1280 × 800 under the same conditions, from a production build of `85dce80` with
+`NEXT_PUBLIC_E2E=1`, through the E2E fixtures (no request left localhost, no console error). The
+model is the generated VRM 1.0 humanoid.
+
+| File | Shows | Test ids |
+|---|---|---|
+| `14-figure-resized.png` | A figure showing the generated model resized to 10 m next to the wooden mannequin at 1.70 m: Move tool, the amber scale handle above its head (it scales the model about its floor point), the floor turn ring; its Body model section with the Height slider, the field and *Reset to file height* | `figure-model-height-slider`, `figure-model-height-input`, `figure-model-height-reset`; scene object `scale-handle` |
