@@ -79,6 +79,14 @@ export const FEATURES = {
     built: true,
     task: "Static models: scene v2 props, import without a usable skeleton, place, turn, size, lock (S8, ADR-074)",
   },
+  modelResize: {
+    built: true,
+    task: "Resize imported models: scene v3 figure modelHeight, Body model Height field, uniform root scale (S8, ADR-075)",
+  },
+  scaleHandle: {
+    built: false,
+    task: "Viewport scale handle for static models (S8, ADR-075) with S2's scene scaling (camera limits for 60 m objects)",
+  },
 } as const satisfies Record<string, { built: boolean; task: string }>;
 
 export type FeatureName = keyof typeof FEATURES;
