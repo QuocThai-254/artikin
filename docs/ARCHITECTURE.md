@@ -1144,6 +1144,8 @@ stateDiagram-v2
   Idle --> FigureSelected: pelvis, Move tool or outliner
   FigureSelected --> MovingFigure: drag body or turn ring (M)
   MovingFigure --> FigureSelected: pointer up
+  FigureSelected --> ScalingModel: drag the scale handle (M, imported model)
+  ScalingModel --> FigureSelected: pointer up
   Idle --> LightSelected: click or drag a bulb
   LightSelected --> MovingLight: drag the bulb
   MovingLight --> LightSelected: pointer up
@@ -1170,8 +1172,20 @@ light transitions need the lights unlocked.
   every iteration; deterministic, no NaN, stable at unreachable targets (POSE-05, MAN-07, POSE-11).
 - **Move tool** (`scene/mannequin.tsx`, `scene/move-gizmo.tsx`): drag the body across the floor
   (horizontal plane through the grab point; Shift = vertical lift), turn ring for the yaw (Ctrl = 15°).
+- **Scale handle** (`scene/uniform-scale-handle.tsx`, `lib/uniform-scale.ts`; ADR-075, owner request
+  2026-12-03): with the Move tool, a selected figure that shows an imported model gets an amber diamond
+  above its highest joint, straight over its hips (constant on screen: 9 px, 17 px pick radius, 26 px
+  above the top). A drag along the screen line from the pivot (the floor point under the hips) to the
+  handle sets the height to `h₀ · e^(along / reach)`, with `reach` the pivot–handle distance clamped to
+  60–360 px: the handle follows the pointer one to one at first and every further `reach` multiplies
+  the size by e, so 0.3 → 60 m fits in a couple of drags. Shift = fine (¼), Ctrl = two significant
+  digits. The height previews live through `setFigureModelHeight` inside `beginGesture` → `endGesture`
+  (one undo step); Esc cancels the gesture and the handle lets go at once; a readout next to the
+  pointer shows the size. While `canEditPose` is false the handle stays, grey, and a press shows "Pose
+  locked — unlock to edit". The component takes a generic `UniformScaleTarget` (`frame()`, `size()`,
+  `min`/`max`, `editable()`, `lockedNotice()`, `apply(size)`) so static models reuse it.
 - **Bulbs**: drag in the camera-facing plane (Shift = horizontal plane); 9 cm invisible pick sphere.
-- Event priority: rings, IK handles and the turn ring draw on top (`depthTest: false`) and are marked
+- Event priority: rings, IK handles, the turn ring and the scale handle draw on top (`depthTest: false`) and are marked
   `userData.overlay`; the mannequin yields pointer events to them even though the body is nearer in
   the raycast order. Drags use pointer capture, disable the orbit controls synchronously on
   pointer-down and wrap the edit in `beginGesture`/`endGesture` (one undo step per drag).
@@ -1648,7 +1662,7 @@ stay the same"). The wooden mannequin keeps its 0.8–2.2 m height through its p
 | Model | `lib/model-import/figure-model.ts` `resolveFigureModel(m)`, `figure-scale.ts` `scaleFigureModel` (pure) | The figure's model — the loaded imported model, else the mannequin standing in on a device without the file (`unscaledFigureModel`) — scaled by `modelHeight ÷ its own height`: joint offsets, rest positions, segment lengths, body dimensions (not `muscularity`), the grounding samples (`geometry.positions`; the other attributes are shared) and `proportions.height`; rotations unchanged. Without a height it is the unscaled model itself; scaled copies are cached per model (4 factors, the key includes the factor). Everything that asks `resolveFigureModel` — the store's grounding, IK, framing, the move gizmo, `project` and the test hooks — so works in world meters unchanged. Helpers: `figureScaleFactor(m)`, `figureScaleFactorFor(m, model)` (for the renderer), `figureBaseHeight(m)`, `figureHeight(m)` |
 | Renderer | `scene/mannequin.tsx` (S2's, cross-edit) | The same factor on the rig's root (`root.scale`), for the imported rig and for the mannequin standing in; the pick proxy, the outline and the bounds live under the root, so picking and culling follow |
 | Store | `store/editor-store.ts` (S2's, cross-edit) | `setFigureModelHeight(id, height \| null)`: figures showing a model only; held by the pose lock and the figure's own lock (`guardPose`); clamped to 0.3–60 m and rounded to the millimetre; keeps the floor clearance (`keepClearance`); one undo step per change, a drag one step through `beginGesture` → the action on every move → `endGesture` (or `cancelGesture`). *Use mannequin* (`setMannequinModel(id, null)`) clears it; *Replace…* and Duplicate keep it; My presets never save it (they keep body, material and pose) |
-| UI | `figure-model-section.tsx` | Body model → **Height**: a logarithmic slider (0.3–60 m), a number field and *Reset to file height* (its tooltip names the file's height); disabled while the figure can't be edited. The slider is one undo step per drag |
+| UI | `figure-model-section.tsx` | Body model → **Height**: a logarithmic slider (0.3–60 m), a number field and *Reset to file height* (its tooltip names the file's height); disabled while the figure can't be edited. The slider is one undo step per drag. In the viewport, the Move tool's scale handle drives the same action (S2, §9.5; E2E `model-scale-handle.spec.ts` SCL-01/02) |
 | Persistence | §8, §11, §12 | Saved with the figure (scene v3). A device without the file draws the mannequin standing in at that height (its own height is the model's measured height, kept in the figure's proportions at assignment). A v2 page can't drop the height from a cloud workspace (§12) |
 
 Tests: `figure-scale.test.ts`, `store/figure-model-height.test.ts`, the v3 block of `scene.test.ts`,
@@ -2701,7 +2715,8 @@ Implementation notes (M1):
   to the segment centroid whose ray meets that bone first, so a click there selects it — `click`
   events report whole pixels; not visible when no such pixel exists),
   `"joint"` (pivot), `"gizmoRing"` (a grabbable point on a ring of the shown gizmo), `"light"`,
-  `"ikHandle"` (always on top) and `"world"`; `getFrameCount()`, `getRenderStats()` (draw calls,
+  `"ikHandle"` (always on top), `"scaleHandle"` (the Move tool's scale handle, always on top; null
+  when none is shown) and `"world"`; `getFrameCount()`, `getRenderStats()` (draw calls,
   triangles, live geometries/textures/programs, visible meshes) and `isIdle()` (no frame pending — a
   reduced interaction resolution still on screen counts as pending, §9.8 — and no drag; more robust
   than frame-count quiet periods, because one software-rendered frame can exceed such a period). Used e.g. to prove that dragging across a locked figure leaves

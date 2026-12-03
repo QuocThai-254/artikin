@@ -7,6 +7,7 @@ import { resolveFigureModel } from "@/lib/model-import/figure-model";
 import { useEditor, useEditorStore } from "../store/context";
 import { canEditPose } from "../store/guards";
 import { setControlsEnabled, setCursor } from "./three-helpers";
+import { FigureScaleHandle } from "./uniform-scale-handle";
 
 const FLOOR = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
 
@@ -19,7 +20,9 @@ interface TurnDrag {
 
 /**
  * Move tool (PROJECT F3): drag the figure's body across the floor (handled by the mannequin's
- * pointer events) and turn it with this ring lying on the floor around its feet.
+ * pointer events) and turn it with this ring lying on the floor around its feet. A figure showing an
+ * imported model also gets a scale handle above its head (ADR-075); it stays visible while the figure
+ * is locked and then explains the lock instead of dragging.
  */
 export function MoveGizmo() {
   const id = useEditor((s) => {
@@ -28,8 +31,20 @@ export function MoveGizmo() {
     if (sel.kind !== "mannequin" && sel.kind !== "bone") return null;
     return canEditPose(s.scene, sel.mannequinId) ? sel.mannequinId : null;
   });
-  if (!id) return null;
-  return <TurnRing key={id} mannequinId={id} />;
+  const scaleId = useEditor((s) => {
+    if (s.tool !== "move") return null;
+    const sel = s.selection;
+    if (sel.kind !== "mannequin" && sel.kind !== "bone") return null;
+    const m = s.scene.mannequins.find((x) => x.id === sel.mannequinId);
+    return m?.model && m.visible ? m.id : null;
+  });
+  // Distinct keys: both are keyed by the figure (remount per figure) and are siblings.
+  return (
+    <>
+      {id && <TurnRing key={`turn-${id}`} mannequinId={id} />}
+      {scaleId && <FigureScaleHandle key={`scale-${scaleId}`} mannequinId={scaleId} />}
+    </>
+  );
 }
 
 function TurnRing({ mannequinId }: { mannequinId: string }) {

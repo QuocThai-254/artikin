@@ -72,7 +72,8 @@ export function isAnythingLocked(scene: LockView & Partial<Pick<SceneContent, "p
   );
 }
 
-const POSE_KEYS = ["pose", "transform", "presetId", "proportions"] as const;
+/** What a locked figure holds; `modelHeight` is its imported model's size (ADR-075). */
+const POSE_KEYS = ["pose", "transform", "presetId", "proportions", "modelHeight"] as const;
 
 function mannequinPoseChanged(a: SceneMannequin, b: SceneMannequin): boolean {
   return POSE_KEYS.some((k) => JSON.stringify(a[k]) !== JSON.stringify(b[k]));

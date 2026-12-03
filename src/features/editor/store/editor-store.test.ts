@@ -292,6 +292,25 @@ describe("editor store", () => {
     expect(s().scene.mannequins[0].pose.leftUpperArm?.[2]).toBe(70);
   });
 
+  it("refuses to undo or redo a locked figure's model height (ADR-075)", () => {
+    const { s, figId } = setup();
+    s().setMannequinModel(figId, { source: "local", id: "ab".repeat(32), name: "figure.vrm", format: "vrm" });
+    s().setFigureModelHeight(figId, 24);
+    s().setMannequinLocked(figId, true);
+    s().undo();
+    expect(s().scene.mannequins[0].modelHeight).toBe(24);
+    expect(s().notice).toMatchObject({ message: expect.stringMatching(/Unlock to undo/), group: "lock" });
+    s().setMannequinLocked(figId, false);
+    s().undo();
+    expect(s().scene.mannequins[0]).not.toHaveProperty("modelHeight");
+    s().setLock({ pose: true });
+    s().redo();
+    expect(s().scene.mannequins[0]).not.toHaveProperty("modelHeight");
+    s().setLock({ pose: false });
+    s().redo();
+    expect(s().scene.mannequins[0].modelHeight).toBe(24);
+  });
+
   it("enforces the 8-figure and 4-light limits", () => {
     const { s } = setup();
     for (let i = 0; i < 10; i++) s().addMannequin();

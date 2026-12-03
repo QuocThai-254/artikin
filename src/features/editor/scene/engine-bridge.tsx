@@ -12,13 +12,14 @@ import type { Vec3 } from "@/lib/scene";
 import { useEditorStore } from "../store/context";
 import type { EditorState, ProjectTarget } from "../store/editor-store";
 import { useInteraction } from "./interaction";
+import { SCALE_HANDLE_NAME } from "./uniform-scale-handle";
 
 const centroidCache = new WeakMap<object, Vec3[]>();
 
 /** World position of a projectable target (pure kinematics — independent of rendering). */
 export function targetWorldPosition(state: EditorState, target: ProjectTarget): Vec3 | null {
   if (target.kind === "world") return target.position;
-  if (target.kind === "gizmoRing") return null;
+  if (target.kind === "gizmoRing" || target.kind === "scaleHandle") return null;
   if (target.kind === "light") return state.scene.lights.find((l) => l.id === target.lightId)?.position ?? null;
   const m = state.scene.mannequins.find((x) => x.id === target.mannequinId);
   if (!m) return null;
@@ -132,6 +133,14 @@ export function EngineBridge() {
     };
     const project = (target: ProjectTarget) => {
       if (target.kind === "gizmoRing") return projectRing(target.dof);
+      if (target.kind === "scaleHandle") {
+        // Drawn over everything (and wins pointer events): only the frustum matters.
+        const handle = scene.getObjectByName(SCALE_HANDLE_NAME);
+        if (!handle?.visible) return null;
+        const ndc = handle.getWorldPosition(new THREE.Vector3()).project(camera);
+        const { x, y } = toPage(ndc);
+        return { x, y, visible: ndc.z > -1 && ndc.z < 1 && Math.abs(ndc.x) <= 1 && Math.abs(ndc.y) <= 1 };
+      }
       const state = store.getState();
       const world = targetWorldPosition(state, target);
       if (!world) return null;

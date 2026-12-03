@@ -143,6 +143,8 @@ export type ProjectTarget =
   | { kind: "gizmoRing"; dof: Dof }
   | { kind: "light"; lightId: string }
   | { kind: "ikHandle"; mannequinId: string; effector: "leftHand" | "rightHand" | "leftFoot" | "rightFoot" | "head" | "hips" }
+  /** The uniform scale handle currently shown (Move tool, ADR-075), or null when there is none. */
+  | { kind: "scaleHandle" }
   | { kind: "world"; position: Vec3 };
 
 /** Imperative hooks registered by the 3D canvas (not serialisable, never persisted). */

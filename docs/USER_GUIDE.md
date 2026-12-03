@@ -378,7 +378,8 @@ locked.
 when you start the drag to lift or lower it instead.
 
 With a figure (or one of its joints) selected, a ring lies on the floor around its feet: drag the
-ring to turn the figure. Hold `Ctrl` while turning to snap to 15° steps.
+ring to turn the figure. Hold `Ctrl` while turning to snap to 15° steps. A figure that shows your own
+model also gets a scale handle above its head (see "Resize a model in the viewport").
 
 For exact numbers, use **Placement** in the figure's properties (see "Place a figure precisely").
 **Drop to floor** puts a lifted figure back on the floor. One drag is one undo step.
@@ -444,7 +445,7 @@ figure with **Move figure** + `Shift`, or after typing a height.
 
 <!-- keywords: cancel, abort, escape during drag, wrong move, mistake -->
 
-**Esc** (the `Esc` key) cancels the drag you are making right now: the joint, figure or bulb goes
+**Esc** (the `Esc` key) cancels the drag you are making right now: the joint, figure, size or bulb goes
 back to where it was when you started. Press `Esc` before you let go, then release the mouse button
 without moving it further.
 
@@ -709,15 +710,31 @@ figure's pose is locked.
 slider or type a height in meters: the whole model scales evenly, from 0.3 m to 60 m, so its
 proportions and its pose stay the same and its feet stay on the floor. The slider moves in bigger
 steps at large sizes, so small and very tall figures are both easy to reach. **Reset to file
-height** goes back to the height the model has in its file; its tooltip shows that height.
+height** goes back to the height the model has in its file; its tooltip shows that height. You can
+also drag the model bigger in the 3D viewport (see "Resize a model in the viewport").
 
-Each change is one undo step, and so is a whole drag of the slider. The height is saved with the
+Each change is one undo step, and so is a whole drag of the slider or the handle. The height is saved with the
 scene: **Replace…** and **Duplicate** keep it, **Use mannequin** goes back to the mannequin's own
 height, and your own presets don't store it. On a device without the model's file, the mannequin
 standing in is drawn at the same height.
 
 **Height** is disabled while the figure's pose is locked. The wooden mannequin's height is set with
 **Proportions** → **Height** instead, and static models with their **Size** slider (up to 60 m).
+
+### Resize a model in the viewport
+
+<!-- keywords: scale handle, drag to resize, diamond handle, resize in viewport, drag model bigger, enlarge by dragging, giant figure, titan -->
+
+**Move figure** (`M`) shows an orange diamond handle above the head of a selected figure that shows
+your own model. Drag it up to make the model bigger and down to make it smaller; the height shows
+next to the pointer. The start of the drag follows the pointer, then the size grows faster, so a
+giant takes one or two drags (press `F` to frame the figure again in between). Hold `Shift` for fine
+steps or `Ctrl` for round sizes such as 1.8 m or 12 m.
+
+The whole model scales evenly with its feet on the floor, between 0.3 m and 60 m, exactly like the
+**Height** slider under **Body model**. One drag is one undo step, and `Esc` during the drag puts the
+size back. While the figure's pose is locked the handle turns grey, and dragging it only shows "Pose
+locked — unlock to edit".
 
 ### When an imported model is missing
 
@@ -860,7 +877,8 @@ pose from many angles. The status bar then says "Pose & lights locked · view st
 **Pose (all figures)** in **Lock options**, `L`, or a figure's own lock button. While a figure's
 pose is locked:
 
-- its rings and handles are hidden, and clicking it shows "Pose locked — unlock to edit";
+- its rings and handles are hidden (the scale handle of an imported model stays, grey), and clicking
+  it shows "Pose locked — unlock to edit";
 - joint sliders, resets and **Whole pose** buttons are disabled;
 - **Body preset**, **Proportions**, **Placement**, **Drop to floor**, the **Body model** buttons and
   its **Height** are disabled ("Pose locked — unlock to change pose, shape or position.");
@@ -1552,11 +1570,13 @@ The ¾ views have no key. See "Modifier keys while dragging" for `Shift` and `Ct
 | `Shift` | A figure, with **Move figure** | Lift or lower it instead of sliding it |
 | `Shift` | A static model, with **Move figure** | Raise or lower it instead of sliding it |
 | `Ctrl` | The turn ring, with **Move figure** | Snap the turn to 15° steps |
+| `Shift` | The scale handle, with **Move figure** | Fine steps, a quarter of the speed |
+| `Ctrl` | The scale handle, with **Move figure** | Round sizes (two significant digits) |
 | `Shift` | A light bulb | Move it horizontally, keeping its height |
 | `Shift` | Empty space, left button | Pan the camera instead of orbiting |
 
-For the ring keys, hold or release them at any time during the drag. For figures, static models
-and the bulb, hold `Shift` before you start dragging.
+For the ring and scale handle keys, hold or release them at any time during the drag. For figures,
+static models and the bulb, hold `Shift` before you start dragging.
 
 ### When shortcuts don't work
 

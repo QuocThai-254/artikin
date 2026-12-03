@@ -39,6 +39,8 @@ export type ProjectTarget =
   | { kind: "gizmoRing"; dof: "flex" | "twist" | "side" }
   | { kind: "light"; lightId: string }
   | { kind: "ikHandle"; mannequinId: string; effector: IkEffector }
+  /** The uniform scale handle shown in the Move tool (ADR-075; S2, additive). */
+  | { kind: "scaleHandle" }
   | { kind: "world"; position: [number, number, number] };
 
 /** Page CSS-pixel position; `visible` is false when off-screen or occluded. */
