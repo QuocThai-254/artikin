@@ -6,8 +6,9 @@ performance and accessibility reviews are recorded") and is updated until G5 is 
 
 **Status: release run green on the frozen tree (2026-11-26 20:54–21:04) — every G5 check passed;
 G6 (model import, v1.1) is reported separately in §10, the model cloud library's QA and security
-pass (ADR-073, 2026-12-02) in §11, and the final QA before the push — static models and scene v2
-(ADR-074), S3's fixes of MC-1…MC-5 — in §12.** What remains is run by the owner after
+pass (ADR-073, 2026-12-02) in §11, the final QA before the push — static models and scene v2
+(ADR-074), S3's fixes of MC-1…MC-5 — in §12, and the final QA of resizing imported models (ADR-075,
+scene v3, release SHA 8f140dd) in §13.** What remains is run by the owner after
 deploying (§8); watch items are in §9.
 
 ## 1. How to reproduce
@@ -422,3 +423,143 @@ with corrected docs (e93814b) instead of a draft-key change.
 
 Not covered: 0004 on a real Postgres (PGlite only, as for every migration here), the real Vercel Blob
 store, and real GPUs (owner checks, §8).
+
+## 13. Final QA — resizing imported models and scene v3 (ADR-075, 2026-12-03)
+
+Scope: everything after production 3c86eb3 (scene v2), for the owner's request to resize imported
+models with one uniform factor:
+
+- S8: the scene v3 contract with figure `modelHeight` 0.3–60 m and the per-feature downgrade guard
+  (5aa81c9); the Body model Height slider, field and Reset (184da77); RSZ-01…03 (1b532ac); docs
+  (a0c49bb, 2d170b4); static models on the scale handle, up to 60 m (4e39286); the stand-in mannequin
+  on the floor (8419ae1); the screenshot and the architecture PDF (568bd4a, 8f140dd).
+- S2: positions to ±200 m and the camera to ±1000 m (77883cd); the viewport scale handle (e9974e3);
+  a locked figure's model through undo and redo (dc052a7); the scene scale — clip planes, orbit and
+  framing, floor and grid, bulbs, shadow range and detail, IK handles — for 0.3–60 m objects (85dce80).
+- S6: the harness, fixture scenes and QA cases (335c6c1, 4f95eeb, 1603d78, e8d3c0d, 0ef24a6,
+  9039f02).
+
+**Release SHA 8f140dd; its code is that of 85dce80** (the later commits change only `docs/` and
+`tests/`). **Tested trees:** a `git archive` snapshot of 85dce80 with S6's test files of 9039f02 (the
+same bytes), outside the repository with its own copy of `node_modules`; and a snapshot of 8f140dd
+for the docs, linked to the first one's builds. Same localhost-only setup as §11 and §12: no
+`.env.local`, a throwaway auth secret, the AI provider keys blank, the local mock provider with
+`E2E_AI_MOCK=1`, and the workbench network guard in every Node process.
+
+| Check | Result |
+|---|---|
+| `npm run verify` (`.next-s6`) | ✅ exit 0 — lockfile 973 / 973 public URLs, ESLint, TypeScript, Vitest 103 files / 1,219 tests (S2's SCALE-01…09 included), normal build |
+| `VERCEL=1` build (`.next-s6-vercel`) | ✅ DEP-06 / DEP-07 green; SEC-04 green on the normal build (66 client chunks, no test hook) |
+| Full E2E on a fresh E2E build made with the mock provider, every flag on, fresh database | ✅ **325 passed**, 7 skipped (opt-in or build-only: COST-05, COST-06, 4 × PERF-09; AST-16 needs a build without a provider), **0 failed, 0 flaky**, 13.7 min — compliance 40, api 83 + 1, ui 40, editor 162 + 6. A first run on an E2E build made without the mock provider failed the 8 assistant cases of the editor (the editor shows the assistant only in a build made with a provider, TEST_PLAN §4.24; the API cases passed): a workbench setup error, fixed by rebuilding |
+| Resizing and the handle: RSZ-01…03, RSZ-10…19, RSZ-21, RSZ-22, SCL-01…03 on scenes (a)–(e) | ✅ 18 / 18 in a targeted run, and again in the full run; flags `sceneScale` and `scaleHandle` built (9039f02) |
+| Deploy simulation RSZ-20 (3c86eb3 → 85dce80 → rollback → forward) | ✅ 26 of 27 checks; the 27th is known issue R13, expected in this deploy (below) |
+| Compliance on 8f140dd | ✅ 40 / 40 — DOC-01 / DOC-02; CMP-02 scanned 901 files with the 7 workplace markers of the local list (copied in; it isn't in a `git archive`); CMP-12 the new 43-page PDF (fonts Be Vietnam Pro, JetBrains Mono and Noto Sans Math only); CMP-13; DEP-07 and SEC-04 on the builds of 85dce80 (same code). CMP-04 once more without the workbench guard: the E2E server answers on none of this machine's non-loopback addresses |
+| Frame time and the default scene | ✅ below: person-sized scenes unchanged, pixel for pixel; the shadow tier of scenes of giants costs about 6 ms more per frame while posing (p95, software renderer), like High, and nothing while orbiting |
+| External calls | ✅ none. The network guard logged only CMP-04's probes of this machine's own five addresses (by design); every browser context's guard (CMP-05) stayed clean in the full run; the deploy simulation and the frame-time runs saw no request leave localhost |
+
+**Size behaviour (scenes (a)–(e), TEST_PLAN §4.29):**
+
+- **Clip planes and reach (RSZ-15, RSZ-16, RSZ-22):** next to the 60 m model, the person's hand is
+  drawn at 0.30 m, the person's own closest distance; the orbit reaches 800 m (the camera's reach)
+  with the 60 m model still drawn. A 0.3 m model's hand is approached to 0.11 m and drawn. Scene (e),
+  stored 900 m away with the 200 mm lens, opens at 800 m with the model whole and the person in view.
+  The 60 m static model is drawn whole from 170 m and from 800 m.
+- **Shadows (RSZ-17), confirmed independently:** the person next to the 60 m model, lit by the key
+  bulb about 100 m away, has a shadow 19.0 luma deep where it meets the feet, 2 px from the soles,
+  against 22.3 for the same person under a bulb 5 m away (7.2 before 85dce80). With the High quality
+  the result is the same 19.0: on Medium that bulb already gets the 2048 px map
+  (`bulbShadowTier`). No acne: the 60 m model's chest is 4.0 % darkened with 2.1 % sharp steps (0 %
+  without shadows); the static model's chest 5.5 % and 4.2 %.
+- **Floor grid (RSZ-18):** no grid line crosses a figure away from its soles; the band over the soles
+  is 0 px with the foot framed next to the 60 m model and for the 0.3 m model, and 2 px from 2.5 m
+  behind the person (0 px for the person alone).
+- **Picking (RSZ-19, RSZ-22):** a gizmo ring and an IK handle each move the 60 m model and the person
+  next to it in one undo step, within the joint limits; a 124 px bulb drag moves the bulb 15.1 m in
+  scene (b), 0.44 m in scene (c) and 4.5 m in scene (e) after `F` on it; the static model is picked
+  by a click, with its scale handle in view.
+- **Framing (RSZ-21):** `F`, the view presets 1–4 from far too close and the turntable keep the 60 m
+  model whole; `F` on the person frames it at over 40 % of the view's height.
+- **The handle and the Height panel:** S2's and S8's SCL-01…03 and S8's RSZ-01…03, and S6's RSZ-11,
+  RSZ-12 and RSZ-14 — uniform about the floor point, `Shift` and `Ctrl`/`Cmd`, `Escape`, one undo step
+  per drag, locks, static models to 60 m on their largest side; the field clamps to 0.3–60 m, **Use
+  mannequin** clears the height, **Replace…** and Duplicate keep it, My presets don't store it.
+- **Without the file (RSZ-10, RSZ-02):** the mannequin standing in for a 60 m model stands on the
+  floor — **Drop to floor** moves it by 0.007 m (1.47 m before 8419ae1) — and is drawn at the set
+  height.
+
+**Deploy simulation (RSZ-20).** As in §12: two E2E builds, production 3c86eb3 and the candidate
+85dce80, served one after the other on localhost:3006 from one database, one model folder and one auth
+secret, with tabs kept open across the switches.
+
+- v2 workspaces and the v2 guest draft open unchanged in v3, and their autosave writes version 3.
+- v2 saves over a resized model, or over a static model above 50 m, are refused with the reload
+  message ("This workspace now has resized imported models, which this page can't show. Reload the
+  page to keep editing; your latest changes in this tab weren't saved.", or "… static models larger
+  than 50 m …"); *Overwrite with mine* too. The stored scenes are unchanged.
+- v2 saves without those features go through (stored as v3); a stale save gets the conflict dialog;
+  duplicates are v3 and keep the model height.
+- The v2 guest tab doesn't overwrite the v3 draft, and explains why. A v3 page given a v4 draft asks
+  for a reload and leaves it unchanged.
+- **Expected in this deploy** (supervisor, 2026-12-03): **Reload latest** in a v2 tab adds
+  "Couldn't load the latest version. Try again." to the newer-version message (R13, S4, before the
+  next `SCENE_VERSION` bump), and a v2 *Overwrite with mine* over a v3 scene without the guarded
+  features replaces it whole, figures beyond ±50 m included.
+- **Rollback** (TEST_PLAN §4.29 deploy notes): back on 3c86eb3, rows saved by v3 answer `500` ("This
+  workspace didn't open") and v3 saves `400`; rolled forward, every row is intact. Nothing is lost.
+- No page error, and no request left localhost.
+
+**Frame time (supervisor's request).** Workbench script, Chromium with the WARP software renderer
+(Direct3D 11), 1280 × 800, three rounds per scene, each build on localhost:3006 in turn. Each round
+measures an orbit drag paced like PERF-09 and a posing drag paced the same way (an IK drag of the
+figure's hand; each one posed the figure, one undo step). Shadow maps are cached (ARCHITECTURE §9.8),
+so only posing re-renders them, on every frame. Headless Chromium keeps `requestAnimationFrame` at
+60 Hz while a software GPU falls behind: a first run read 16.7 ms everywhere. So the sampler waits for
+the GPU on every frame (a 1 px `readPixels`), and the intervals include the GPU's work. Intervals in
+ms, p50 / p95, the range over the three rounds:
+
+| Scene | Build | Orbit | Posing |
+|---|---|---|---|
+| Default scene | 3c86eb3 | 26.2–26.9 / 28.1–29.2 | 24.3–26.3 / 31.0–32.9 |
+| Default scene | 85dce80 | 26.5–29.4 / 30.3–37.2 | 17.6–25.6 / 31.3–36.8 |
+| Person scale: the model at 1.6 m and a 1.7 m mannequin | 3c86eb3 | 36.8–38.8 / 41.5–43.2 | 17.1–22.6 / 22.4–47.6 |
+| Person scale | 85dce80 | 37.1–37.9 / 41.3–41.9 | 17.2–20.6 / 22.1–26.8 |
+| Scene (b), key bulb about 100 m out: 2048 px map (tier raised from Medium) | 85dce80 | 26.1–27.6 / 30.1–49.2 | 17.3–27.3 / **40.6–42.2** |
+| Scene (b), bulb about 10 m from the person: 1024 px map | 85dce80 | 26.8–26.9 / 47.9–51.2 | 17.4–23.4 / **33.9–35.4** |
+| Scene (b), High quality: 2048 px map | 85dce80 | 26.4–27.1 / 31.3–49.3 | 17.2–25.9 / 40.1–42.1 |
+
+- **The raised tier's cost, measured:** while posing in scene (b), about 6 ms more per frame at the
+  p95 (40.6–42.2 ms against 33.9–35.4 ms at 1024 px), the same as choosing High. Orbiting, zooming
+  and the turntable don't pay it (cached shadows: the three variants of scene (b) orbit alike). S2's
+  own WARP measurement points the same way (52 ms against 35–50 ms while dragging the person, ADR-075
+  work log).
+- Its memory, calculated rather than measured: about 100 MB of depth map per bulb against 25 MB, the
+  same as choosing High. three.js clamps maps to the GPU's largest texture size; the Balanced and Low
+  rendering qualities cap them at 1024 and 512 px, Auto and High don't.
+- Person-sized scenes cost the same on both builds, within the rounds' spread (up to 8 ms; the
+  default scene's slowest orbit round, 37.2 ms at the p95, is one round of three).
+- **The default scene is unchanged, pixel for pixel:** its 3D view on 3c86eb3 and 85dce80 differs in
+  0 of 494,640 pixels, and so does the person-scale scene. The renderer's statistics are identical too
+  (default: 9 draw calls, 134,546 triangles; person scale: 5 and 43,874).
+- Scene (b) on Medium renders byte for byte like scene (b) on High, which confirms the raised tier in
+  the release build.
+
+**Findings and decisions:**
+
+- Fixed and verified: the stand-in mannequin sinking into the floor (S8, 8419ae1); the faint, detached
+  shadow of a person next to a giant, which blocked the release (S2, 85dce80); a flaky RSZ-18 (S6's
+  harness: a toast closing between two screenshots; 9039f02 hides toasts in them, S2's diagnosis).
+- Known issues, not in this release (supervisor, 2026-12-03): R13, the "Reload latest" double message
+  (S4); R14, the hips' pick shape covering an imported model's forearms (S8, low).
+- Info, for the supervisor to judge: `F` and the view presets don't frame static models (ADR-074 v1),
+  so a 60 m statue can be left out of view by a preset. On weak GPUs, scenes of giants lit from far
+  away use 2048 px shadow maps on Auto too (about 6 ms more per posing frame here, 100 MB instead of
+  25 MB per bulb): worth a look in the owner's real-GPU check (§8).
+
+**Verdict: ready to push from the QA side — release SHA 8f140dd.** Verify, the full E2E with every
+flag on, compliance on the release SHA, the size cases on scenes (a)–(e) and the v2 → v3 deploy path
+are green. Person-sized scenes are unchanged pixel for pixel. The shadow tier of scenes of giants
+costs about 6 ms per posing frame, like High, and nothing while orbiting. Nothing calls out of
+localhost. R13 and R14 stay open by decision.
+
+Not covered: real GPUs (software renderers only), a real Postgres and the live Vercel deployment
+(owner checks, §8).
