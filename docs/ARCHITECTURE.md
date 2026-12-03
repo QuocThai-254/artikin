@@ -818,7 +818,7 @@ clamp poses to ROM + drop unknown keys).
 
 ```jsonc
 {
-  "version": 2,
+  "version": 3,
   "mannequins": [
     {
       "id": "fig_8f3k2",
@@ -830,6 +830,8 @@ clamp poses to ROM + drop unknown keys).
       "pose": { "leftUpperArm": [0, 0, 8], "leftLowerArm": [12, 0, 0] }, // sparse, semantic [flex, twist, side] degrees
       "locked": false,
       "visible": true
+      // showing an imported model (§9.11): "model": { "source": "local", "id": "<sha-256 hex>",
+      // "name": "figure.vrm", "format": "vrm" }, "modelHeight": 24 (m; v3, ADR-075 — absent = the file's height)
     }
   ],
   "lights": [
@@ -880,15 +882,20 @@ Rules:
   (§9.11). `transform.position` is the bottom centre of the model's bounding box; `rotation` is
   `[x, y, z]` degrees applied in YXZ order (Turn = y, Tilt = x, Roll = z), each within ±180; `scale`
   converts the file's units to meters and is clamped on read so the largest side stays within
-  1 cm–50 m (`SCENE_BOUNDS.propSize`, `clampPropScale`); `size` is the file's bounding box in its own
+  1 cm–60 m (`SCENE_BOUNDS.propSize`, `clampPropScale`; 50 m before v3); `size` is the file's bounding box in its own
   units (each ≥ 0 and at most 10⁶, the largest > 0). `model` is the same reference as a figure's
   (below); `visible`/`locked` default to `true`/`false`.
 - Any change to the schema bumps `SCENE_VERSION` only when not backward compatible, and adds a
   migration step in `parseScene`. **v2** (2026-12-02, ADR-074) added `props`; the 1 → 2 step adds
-  `props: []`. A page that only knows an older version refuses a newer document
+  `props: []`. **v3** (2026-12-03, ADR-075) added a figure's `modelHeight`, raised the largest static
+  model from 50 m to 60 m, and widened the position and camera bounds (±200 m and ±1000 m, from ±50 m
+  and ±100 m) for scenes with very large figures; v2 documents are valid v3 ones, so the 2 → 3 step
+  changes nothing. A page that only knows an older version refuses a newer document
   (`UNSUPPORTED_VERSION`; since v2 with "This scene was saved by a newer version of Artikin (scene
   version N; this page supports M). Reload the page to open it."). A tab still running an older
-  bundle can't drop the newer collections from a cloud workspace: the server refuses its save (§12).
+  bundle can't drop what a newer version added from a cloud workspace — static models, resized
+  models, static models above 50 m: the server refuses its save (§12). The wider bounds need no such
+  guard: an older page can't open a v3 document at all.
   Guest drafts get the same protection only from v2 on (§11): at the v2 deploy, a guest tab still
   running the v1 bundle can overwrite a v2 draft (S6's ST-1, accepted).
 
@@ -900,8 +907,8 @@ Rules:
 | `parseScene(input, { clampPose? })` | `input`: object or JSON text. Returns `{ ok: true, scene, migratedFrom }` or `{ ok: false, error: { code, message, issues: [{ path, message }] } }` with `code` ∈ `INVALID_JSON` · `TOO_LARGE` (text or result > 256 KB) · `UNSUPPORTED_VERSION` (newer than `SCENE_VERSION`, or no migration path) · `VALIDATION_ERROR`. Never throws for bad input. |
 | `PoseClampHook` | `(pose, { mannequin }) => pose` in semantic degrees; applied to every figure after validation; its output is re-validated (an invalid result throws — programming error). S2 plugs `clampPose` from `rom.ts`/`pose-math.ts` here. |
 | `parseSceneOrThrow` | Same, throws `SceneParseFailure` (`code`, `issues`). |
-| `SCENE_MIGRATIONS` / `migrateRawScene` | Migration registry keyed by the version it upgrades from (`1`: adds `props: []`). |
-| `SCENE_COLLECTIONS_ADDED` · `collectionsAddedSince(v)` · `droppedByOlderVersion(stored, v)` · `rawSceneVersion(input)` | Which collections each version added (`2: ["props"]`), the ones a document of version `v` can't carry, the ones it would drop from a stored scene (non-empty there), and the raw `version` of an unparsed input (or `null`): the downgrade guards of §11 and §12. |
+| `SCENE_MIGRATIONS` / `migrateRawScene` | Migration registry keyed by the version it upgrades from (`1`: adds `props: []`; `2`: none). |
+| `SCENE_FEATURES_ADDED` · `featuresAddedSince(v)` · `sceneHasFeature(scene, f)` · `droppedByOlderVersion(stored, v)` · `rawSceneVersion(input)` | What each version added that an older document can't carry (`2: ["props"]`, `3: ["modelHeight", "largeProps"]` — a figure's model height, a static model above `V2_MAX_PROP_SIZE` = 50 m, with 1 mm of tolerance for rounded scales: `LARGE_PROP_SIZE`), the ones a document of version `v` can't carry, whether a scene uses one, the ones it would drop from a stored scene (`largeProps` not repeated when `props` is there), and the raw `version` of an unparsed input (or `null`): the downgrade guards of §11 and §12. |
 | `serializeScene(scene, { maxBytes? })` · `measureSceneBytes` | JSON text; throws `SceneTooLargeError` above 256 KB (UTF-8 bytes). |
 | `createDefaultScene()` | Fresh object: `fig_1` "Figure 1" (`classic-wooden`, wood `#d9b48f`, neutral pose, hips at `[0, 0.98, 0]`), `light_1` "Key light" (`[1.1, 2.4, 0.9]`, 0.45, 4500 K, shadows), ¾ front-left camera (`[3.6, 2.55, 5.35]` → `[0, 1.2, 0]`, 50 mm) that shows the whole figure and the key bulb (S2, approved; unit test in `editor-store.test.ts`). |
 | `createSceneObjectId("fig" \| "light" \| "prop", existingIds?)` | Random id like `fig_k3v9x0qa`, unique within the scene. |
@@ -926,6 +933,12 @@ procedural mannequin; documents without it parse unchanged. Only the reference i
 file stays in the browser's IndexedDB and unknown keys inside `model` are stripped, so no file data
 can reach a workspace or a guest draft (`src/lib/scene/model-ref.test.ts`). Types
 `MannequinModelRef`, `ModelFormat`.
+
+**Model height (v3, ADR-075):** a figure with `model` may carry `modelHeight` — the height in meters
+its model is shown at, 0.3–60 m (`SCENE_BOUNDS.figureModelHeight`, `clampFigureModelHeight`; clamped
+on read). One uniform factor over the model's own height scales the whole figure, so proportions and
+the pose are kept. Absent = the file's own height; dropped on read when the figure has no `model`, and
+cleared by *Use mannequin* (§9.11).
 
 ## 9. 3D editor engine
 
@@ -1572,7 +1585,8 @@ also frees the bone textures of the proxy and the clone. Entry points:
 **Editor integration** (cross-edits in S2's files, approved by the supervisor): `scene/mannequin.tsx`
 builds `createImportedRig` instead of the procedural rig while the figure's asset is loaded (body
 preset, proportions and material then don't rebuild it), calls `rig.sync()` after `applyPoseToRig`,
-routes the highlight to `rig.setHighlight` and adds no toon outline; `resolveFigureModel(m)` replaces
+routes the highlight to `rig.setHighlight`, adds no toon outline and scales the rig's root to the
+figure's model height (ADR-075, below); `resolveFigureModel(m)` replaces
 `getFigureModel(presetId, proportions)` in the store's grounding (`figureModel()`), `engine-bridge.tsx`,
 `ik-handles.tsx`, `camera-rig.tsx` (framing) and `move-gizmo.tsx`; store action
 `setMannequinModel(id, ref | null, { proportions? })` (`guardPose`, reference validated with
@@ -1598,8 +1612,9 @@ you can access it." with the upload size or the reason it can't be kept, staged 
 saved-models dialog (one list of the models on this device and in the account, badges "This device"
 / "My account", the account's usage "2 of 5 models · 120 MB of 400 MB"; Use — downloading first when
 needed —, Download to this device, Keep in my account, Remove from this device, Delete from my account
-with a confirmation), figure "Body model" section (Replace…, Use mannequin; download progress +
-Cancel, "Download", "Try again"; upload progress, "Retry upload", "Keep in my account", "A private
+with a confirmation), figure "Body model" section (Replace…, Use mannequin; Height with *Reset to
+file height*, ADR-075; download progress + Cancel, "Download", "Try again"; upload progress, "Retry
+upload", "Keep in my account", "A private
 copy is in your account"; missing-file notice + Re-import), Add-figure entry. Missing files also raise
 one toast per model (not after a cancelled download). Test ids: `model-import-dialog`,
 `model-import-dropzone`, `model-import-file-input`, `model-import-rights`, `model-import-cloud-copy`,
@@ -1614,10 +1629,31 @@ one toast per model (not after a cancelled download). Test ids: `model-import-di
 `local-models-usage`, `local-model-item` (`data-model-id`, `data-on-device`, `data-in-account`),
 `local-model-badge-device`, `local-model-badge-account`, `local-model-status`, `local-model-use`,
 `local-model-download`, `local-model-keep`, `local-model-remove`, `local-model-remove-confirm`,
-`local-model-delete-account`, `local-model-delete-account-confirm`, `local-model-confirm-cancel`.
+`local-model-delete-account`, `local-model-delete-account-confirm`, `local-model-confirm-cancel`,
+`figure-model-height`, `figure-model-height-slider`, `figure-model-height-input`,
+`figure-model-height-reset`.
 E2E/dev hook (same gating as `window.__artikin`): `window.__artikinModelImport.status(id)` /
-`.asset(id)` / `.cloud()`. Development-only harness: `/dev/model-import` (`notFound()` in production
-builds).
+`.asset(id)` / `.cloud()` / `.figure(mannequinId)` (model height, base height, factor, height shown
+and the joints in world meters, ADR-075). Development-only harness: `/dev/model-import` (`notFound()`
+in production builds).
+
+#### Model height (ADR-075) — `src/lib/model-import/figure-scale.ts`, `figure-model.ts` *(implemented — S8; owner request 2026-12-03)*
+
+A figure showing an imported model can be shown at a height of its own (`modelHeight`, §8): 0.3–60 m,
+one uniform factor, so the body, the pose and the joints all scale together ("every proportion must
+stay the same"). The wooden mannequin keeps its 0.8–2.2 m height through its proportions.
+
+| Part | Module | Behaviour |
+|---|---|---|
+| Model | `lib/model-import/figure-model.ts` `resolveFigureModel(m)`, `figure-scale.ts` `scaleFigureModel` (pure) | The figure's model — the loaded imported model, else the mannequin standing in on a device without the file (`unscaledFigureModel`) — scaled by `modelHeight ÷ its own height`: joint offsets, rest positions, segment lengths, body dimensions (not `muscularity`), the grounding samples (`geometry.positions`; the other attributes are shared) and `proportions.height`; rotations unchanged. Without a height it is the unscaled model itself; scaled copies are cached per model (4 factors, the key includes the factor). Everything that asks `resolveFigureModel` — the store's grounding, IK, framing, the move gizmo, `project` and the test hooks — so works in world meters unchanged. Helpers: `figureScaleFactor(m)`, `figureScaleFactorFor(m, model)` (for the renderer), `figureBaseHeight(m)`, `figureHeight(m)` |
+| Renderer | `scene/mannequin.tsx` (S2's, cross-edit) | The same factor on the rig's root (`root.scale`), for the imported rig and for the mannequin standing in; the pick proxy, the outline and the bounds live under the root, so picking and culling follow |
+| Store | `store/editor-store.ts` (S2's, cross-edit) | `setFigureModelHeight(id, height \| null)`: figures showing a model only; held by the pose lock and the figure's own lock (`guardPose`); clamped to 0.3–60 m and rounded to the millimetre; keeps the floor clearance (`keepClearance`); one undo step per change, a drag one step through `beginGesture` → the action on every move → `endGesture` (or `cancelGesture`). *Use mannequin* (`setMannequinModel(id, null)`) clears it; *Replace…* and Duplicate keep it; My presets never save it (they keep body, material and pose) |
+| UI | `figure-model-section.tsx` | Body model → **Height**: a logarithmic slider (0.3–60 m), a number field and *Reset to file height* (its tooltip names the file's height); disabled while the figure can't be edited. The slider is one undo step per drag |
+| Persistence | §8, §11, §12 | Saved with the figure (scene v3). A device without the file draws the mannequin standing in at that height (its own height is the model's measured height, kept in the figure's proportions at assignment). A v2 page can't drop the height from a cloud workspace (§12) |
+
+Tests: `figure-scale.test.ts`, `store/figure-model-height.test.ts`, the v3 block of `scene.test.ts`,
+the ADR-075 cases of `workspaces.test.ts`, the height case of `model-import-ui.test.tsx`; E2E
+`model-import.spec.ts` RSZ-01…03 (S6's `modelResize` flag).
 
 #### Static models (ADR-074) — `src/lib/model-import/static-model.ts`, `src/features/editor/model-import/static/` *(implemented — S8; owner decision 2026-12-02)*
 
@@ -1632,7 +1668,7 @@ thumbnail, ADR-052).
 |---|---|---|
 | Loading | `static/load-static-model.ts`, `bake.ts`, `pipeline.ts` | `parseModelFile` (shared with figures: same 200 MB limit, memory-only loading and error mapping) → `prepareStaticScene`: lights and cameras removed; skinned meshes **baked** into plain meshes in the pose stored in the file (positions with `getVertexPosition`, normals and tangents with the weight-blended bone matrices), so nothing is skinned at run time; shadows cast and received; grounded and centred (bounding-box bottom centre at the origin). VRMs go through the VRM plugin and its normalized rig is dropped. Nothing to show → `NO_GEOMETRY` ("This file has no visible shapes, so there is nothing to show. Export the model with its meshes, then import it again."). `importStaticModelFile`, `ensureStaticModelLoaded` and `cancelStaticModelDownload` follow the figure path under the status key `static:<id>`; the IndexedDB record gets `usage: "static"` (optional field, so older records stay valid; a file already stored as a figure model stays one, and importing a static-only file as a figure clears it) |
 | Assets | `static/static-assets.ts` | One template per file, cloned per static model; released 10 s after no model uses it |
-| Size | `static-model.ts` (pure) | `size` = the file's bounding box in its units. First scale (`initialPropScale`): meters when the largest side is 5 cm–20 m; else the centimetre or millimetre factor whose shown height is closest to 1.7 m; else fitted to 1.7 m. The panel's reference is the **height**, or the largest horizontal side for flat models (height < 5 % of the largest side) — labelled "Height" or "Size"; replacing the file keeps it (`setPropModel`) |
+| Size | `static-model.ts` (pure) | `size` = the file's bounding box in its units. First scale (`initialPropScale`): meters when the largest side is 5 cm–20 m; else the centimetre or millimetre factor whose shown height is closest to 1.7 m; else fitted to 1.7 m. The panel's reference is the **height**, or the largest horizontal side for flat models (height < 5 % of the largest side) — labelled "Height" or "Size"; replacing the file keeps it (`setPropModel`). The largest side stays within 1 cm–60 m (`SCENE_BOUNDS.propSize`; 50 m before v3, ADR-075) |
 | Rendering | `static/static-models.tsx` | Mounted in `EditorCanvas` after the figures: the model with its own materials, at `position`, `rotation` (YXZ) and `scale`. While its file isn't loaded, a wireframe box of its size (a helper, hidden in exports) with a label — name and "Loading…", "Downloading from your account… N%", "Not on this device" or "Couldn't load" — and an invisible box to pick it. The label (drei `Html`) mounts once R3F has connected its event source (an earlier one moves and stays empty, seen with React 19.3) and sits under the editor's overlays (z-index 0). The selected model gets an orange box |
 | Picking | `static/prop-picking.ts` | R3F raycasts interactive objects on every pointer move, and a heavy file can have hundreds of thousands of triangles: a model's meshes answer only while a press, release or click is being dispatched (a window capture listener arms picking, a bubble listener — or a timer, when a handler stopped the event — disarms it). Exact hits, no hover highlight; other raycasts (hover, the test hook's occlusion check) never meet static models |
 | Gestures | `static/static-models.tsx` | A click selects (any tool); on a locked model it shows why instead ("Pose locked — unlock to edit" or "This model is locked — unlock it to edit"). Move tool: a drag moves it on the floor, with Shift up and down on a vertical plane facing the view (never below the floor); the floor ring around the selected model turns it (Ctrl/Cmd snaps to 15°); one undo step per drag. F doesn't frame static models in v1 (`framing.ts`) |
@@ -2171,7 +2207,7 @@ interface EditorState {
 | Cloud (`/editor/[id]`) | Server page loads the workspace (ownership checked) → initial store. Autosave (ADR-058): 3 s after the last change (max wait 30 s; a due save waits while a pointer is held) → `PATCH /api/workspaces/:id { scene, baseUpdatedAt }` (+ a ready `thumbnail`). Camera-only changes ride along with the next save, or go out on `Ctrl/Cmd+S`, when the tab is hidden/closed or after 60 s without changes. `Ctrl/Cmd+S` saves immediately. |
 | Thumbnails | Only after scene-content changes, at most every 120 s, made when the scene is still (1.5 s, no drag): 320 × 200 WebP (JPEG fallback) ≤ 25 KB target. Ride along with the next save; alone only after 30 s without changes or when the editor closes; never when unchanged. None while a figure shows an imported model or the scene has a static model (`thumbnailsAllowed`, ADR-052, ADR-074). |
 | Conflict | `409 CONFLICT` → dialog: *Reload latest* or *Overwrite with mine* (PATCH without `baseUpdatedAt`). |
-| Newer versions (scene v2, ADR-074) | **Cloud workspaces:** a tab still running an older bundle (open across a deploy) never drops what a newer one saved: the server refuses its save, *Overwrite with mine* included, when it would drop collections added since (§12 — the editor shows the server's message, a reload fixes it). This holds from the v2 deploy on, since the guard runs on the server. **Guest drafts, from this release on:** a page refuses to write over a draft of a newer version (`tryWriteGuestDraft` → `"newer-version"`, with its own notice), and a draft or scene of a newer version is never loaded over the current one: the editor asks for a reload. The v1 bundle has neither check and writes the same key, so at the v2 deploy a guest tab still running v1 can overwrite a v2 draft with its own scene (after an edit, or on *Save to cloud*) until it is reloaded: the draft loses its static models' placement, and their files stay in **Saved models**. S6's ST-1, accepted by the supervisor as a one-time gap: a new key would hide edits made in an old tab after the deploy from new tabs, and the case needs two guest tabs open across this one deploy. Navigations after a deploy load the new bundle (Next.js does a full page load when the build changes). |
+| Newer versions (scene v2, ADR-074; v3, ADR-075) | **Cloud workspaces:** a tab still running an older bundle (open across a deploy) never drops what a newer one saved: the server refuses its save, *Overwrite with mine* included, when it would drop what was added since (§12 — the editor shows the server's message, a reload fixes it). This holds from the v2 deploy on, since the guard runs on the server; at the v3 deploy it also covers resized imported models and static models above 50 m. **Guest drafts, from this release on:** a page refuses to write over a draft of a newer version (`tryWriteGuestDraft` → `"newer-version"`, with its own notice), and a draft or scene of a newer version is never loaded over the current one: the editor asks for a reload. The v2 bundle has both checks, so at the v3 deploy a guest tab still running v2 can't overwrite a v3 draft. The v1 bundle has neither check and writes the same key, so at the v2 deploy a guest tab still running v1 can overwrite a v2 draft with its own scene (after an edit, or on *Save to cloud*) until it is reloaded: the draft loses its static models' placement, and their files stay in **Saved models**. S6's ST-1, accepted by the supervisor as a one-time gap: a new key would hide edits made in an old tab after the deploy from new tabs, and the case needs two guest tabs open across this one deploy. Navigations after a deploy load the new bundle (Next.js does a full page load when the build changes). |
 | Offline / errors | Exponential backoff retries; status shows *Offline*/*Error*; `beforeunload` guard while scene changes are unsaved. |
 | Guest → cloud | After sign-in: `POST /api/workspaces { scene: draft }` → navigate to `/editor/<id>` → clear draft. At the limit (`409 WORKSPACE_LIMIT_REACHED`) → dialog to replace an existing workspace (PATCH its scene) or cancel. |
 
@@ -2334,19 +2370,22 @@ session.
   image (`workspaceThumbnailPath(id, updatedAt)` = `/api/workspaces/:id/thumbnail?v=<updatedAt in ms>`)
   or `null` — responses never inline the image (FT-04, ADR-057); `PATCH` bodies still send it as a
   `data:` URL.
-- **Saves from an older scene version (ADR-074):** a `PATCH` whose `scene.version` is older than
-  `SCENE_VERSION` can't drop the collections added since (§8, `collectionsAddedSince`): the same
-  `UPDATE` also requires them to be empty in the stored scene
-  (`jsonb_array_length(coalesce(scene -> 'props', '[]')) = 0`), so a save racing a newer tab can't slip
-  through. When it matches nothing: not found → `404`; it would drop something
-  (`droppedByOlderVersion`) → `400 VALIDATION_ERROR` "This workspace now has static models, which this
-  page can't show. Reload the page to keep editing; your latest changes in this tab weren't saved."
-  (`path: "scene.version"`; an older page shows a rejected save's message as it is); else
-  `409 CONFLICT`. With or without `baseUpdatedAt`, so *Overwrite with mine* and the guest → cloud
-  import's *replace* (a `PATCH`) too. `POST` creates new rows and duplicating copies the stored scene
-  inside the database, so neither needs it. The check runs on the server, so it protects cloud
-  workspaces from every tab still running an older bundle, the v1 tabs open at the v2 deploy included
-  (S6's STM-12); guest drafts stay in the browser and are protected only from this release on (§11).
+- **Saves from an older scene version (ADR-074, ADR-075):** a `PATCH` whose `scene.version` is older
+  than `SCENE_VERSION` can't drop what was added since (§8, `featuresAddedSince`): the same `UPDATE`
+  also requires the stored scene not to use it — one condition per feature, so a save racing a newer
+  tab can't slip through: no static models
+  (`jsonb_array_length(coalesce(scene -> 'props', '[]')) = 0`), no figure with a `modelHeight`, no
+  static model whose largest side × scale exceeds 50 m (`LARGE_PROP_SIZE`). When it matches nothing:
+  not found → `404`; it would drop something (`droppedByOlderVersion`) → `400 VALIDATION_ERROR` "This
+  workspace now has {what}, which this page can't show. Reload the page to keep editing; your latest
+  changes in this tab weren't saved.", where {what} is "static models", "resized imported models" or
+  "static models larger than 50 m", joined with "and" (`path: "scene.version"`; an older page shows
+  a rejected save's message as it is); else `409 CONFLICT`. With or without `baseUpdatedAt`,
+  so *Overwrite with mine* and the guest → cloud import's *replace* (a `PATCH`) too. `POST` creates
+  new rows and duplicating copies the stored scene inside the database, so neither needs it. The
+  check runs on the server, so it protects cloud workspaces from every tab still running an older
+  bundle, the v1 tabs open at the v2 deploy included (S6's STM-12); guest drafts stay in the browser
+  and are protected only from this release on (§11).
 - Error body: `{ "error": { "code": "WORKSPACE_LIMIT_REACHED", "message": "…", "details"?: {…} } }`.
   Codes: `UNAUTHORIZED`, `NOT_FOUND`, `VALIDATION_ERROR`, `PAYLOAD_TOO_LARGE`,
   `WORKSPACE_LIMIT_REACHED`, `PRESET_LIMIT_REACHED`, `CONFLICT`, `INTERNAL`, `FORBIDDEN`, the
@@ -2840,3 +2879,4 @@ flowchart TB
 | 072 | **Humanoid bones of plain GLB rigs by naming convention** (owner question 2026-12-02: a GLB failed with all 15 required bones "missing"; low-risk part assigned by the supervisor): nine conventions described by their patterns (`lib/model-import/name-conventions.ts`) each read every node name; numbered chains (`spine_01…05`, `Bip001 Spine…`, `DEF-spine.00N` from the hips), finger numbering from 0 or 1 and the meaning of "Leg" are decided per file; an exporter suffix (`_01`, `.001`) is stripped only after the name as written fails, and `.L.001` deform segments never; skin joints beat same-named other nodes; the first convention, in a fixed order from specific to generic, that names all 15 required bones wins, else the best partial one feeds the error. Errors split into `NO_SKELETON` (no skin joints) and `UNSUPPORTED_RIG`, which quotes the bone count, up to 8 of the file's bone names and the missing bones, with neutral fix-it copy (rename to common humanoid names, or export a VRM with a humanoid mapping) | Only exact Mixamo-style names mapped, so rigs from most other tools failed with every bone missing and no hint why. Reading the whole file per convention keeps each convention's numbers meaningful (`spine_01` is a chain link there, an exporter suffix elsewhere) and lets "Leg", `足` and thumb numbers be decided from their neighbours; requiring every word of a name to be known keeps twist, IK, helper and control nodes out without a fragile deny-list; the fixed order makes the choice deterministic, and the 15-bone requirement keeps a partial match in one convention from hiding a complete one in another. Inferring bones from the hierarchy was left out (not robust without the user confirming it; a manual mapping step is the follow-up). Mixamo and VRM mappings are unchanged | Accepted (S8) |
 | 073 | **Model cloud library: a private, per-account copy of imported models** (owner request 2026-12-02: "wherever I import a model, it must show when I open the workspace on another device"; amends ADR-052's "never uploaded"): signed-in users may keep an opt-in copy of an imported file in a **private** Vercel Blob store at `models/<user id>/<sha256>.glb`; scenes keep the same `model { source: "local", id, … }` reference (no schema bump), ADR-052's no-thumbnail rule stays and guests can't sync. The bytes go straight between the browser and the store through presigned URLs minted by the server from cached store-wide delegation tokens (one `PUT` per file up to 200 MB, capped at the declared size, never overwriting; `GET` valid 2 min), described by a provider-neutral contract (`{ method, url, headers, expiresAt }`); the server only checks sizes (the client verifies SHA-256 = id) and keeps `user_model` plus monthly `model_usage` counters: 5 models and 400 MB per account, 900 MB for the site, 20 / 200 uploads and 3 / 8 GB of downloads per month, an optional email allowlist (only emails of accounts that already exist), `0` switches a kind off. Because an upload instruction can't be revoked, its row keeps counting until the instruction can no longer store a file (expiry + 30 min): a deleted model stays as a hidden `deleted` row and a `422` keeps the reservation, while another size for the same model is refused (`409 MODEL_SIZE_CONFLICT`); the lazy cleanup then removes rows and files. Each reservation gets at most 10 completes, each a storage `head` (`429 MODEL_COMPLETE_LIMIT_REACHED`). A single-use ticket (15 min) lets a download fall back once to a stream through a function. A local adapter (signed same-origin links; files published with a hard link, so a parallel upload gets `409`) serves development and E2E; `MODEL_STORAGE=auto` uses Blob only in a production build on Vercel, so no other path loads the SDK. S6's QA pass (QA_REPORT §11: MC-1 bytes stored through a link that outlived its reservation, MC-2 allowlist wording, MC-3 a 15-minute `GET`, MC-4 the parallel-upload race, MC-5 unbounded `head` calls) is folded in | The owner wants imported models to follow the account. Vercel Functions take at most 4.5 MB per request, so files must bypass them; Blob comes with the existing Hobby plan (no new account, the owner only connects a store), and private access keeps files reachable only through URLs minted for their owner. The caps sit below Hobby's included 1 GB-month of storage, 2,000 advanced operations and 10 GB of transfer, because exceeding them blocks the store for 30 days; one `PUT` per file avoids multipart parts each counting as an operation, and cached delegation tokens make presigning free. The content hash keeps one file per account and model and lets the client verify what it downloaded. Risks: the browser's CORS preflight for the direct `PUT` was verified on 2026-12-02 (an anonymous `OPTIONS` to the Blob API's upload URL from the production origin, without a token or a store: `200`, `Access-Control-Allow-Origin: *`, methods `PUT,OPTIONS,POST,DELETE`, all seven instruction headers allowed); with a wildcard origin the `PUT` must go **without credentials** (no cookies — the default of `XMLHttpRequest` and of `fetch` for another origin, as S8's client sends it). The signed upload itself is checked by the owner's first real upload (a refused upload leaves the local import working and the editor reports it). The private store's CDN answer to a direct browser `GET` wasn't checked; the fallback stream covers it. The SDK shows no single-request cap below 200 MB (its README: client uploads up to 5 TB), but the service's real limit is unverified. A presigned `GET` can be fetched more than once in its 2 minutes while the budget counts one download; the allowlist limits who can do that. A model deleted within about an hour of its last upload instruction keeps counting until then (the limit message says how long); an upload still running 30 minutes after its instruction expired could land after the cleanup, uncounted — at most one file per monthly upload. Sign-up doesn't verify emails, so an allowlisted address nobody registered yet could be claimed; listing only existing accounts closes that (emails are unique and can't be changed in Artikin) | Accepted (S3 server, S8 client; supervisor) |
 | 074 | **Static models: files that can't be posed, shown as they are** (owner decision 2026-12-02 approving "LookUp-type" imports — models frozen in a pose; option (c) of the supervisor's brief): a separate scene collection `props` (scene **v2**; the 1 → 2 migration adds `[]`), up to 8, each `{ id, name, model, size, transform: { position, rotation, scale }, visible, locked }` — `model` the figures' reference, `size` the file's bounding box in its units, `position` the bottom centre, `rotation` YXZ degrees, one uniform `scale` shown as a height. The file loads as a grounded template with skins baked and lights and cameras dropped, and resolves like a figure's (this device → the account copy → missing: a box with its name in its place). The **pose lock** (so L) freezes static models, and each has its own lock; the Move tool drags them on the floor (Shift: up and down) and a floor ring turns them; picking happens only on presses, releases and clicks; no thumbnail while one is in the scene (ADR-052); presets, mirror, IK and the assistant never target them; F doesn't frame them in v1. A tab still running v1 can't drop them from a cloud workspace: the server refuses its saves with a reload message (§12). Guest drafts get that protection only from this release on (§11): the v1 bundle has no draft-version check, so at this deploy a guest tab opened before it can overwrite a v2 draft until it is reloaded, and the draft loses its static models' placement; their files stay in Saved models (S6's ST-1, accepted as a one-time gap) | Many files have no humanoid skeleton or a custom one, and artists still want them in a scene as references. A separate collection keeps the figure contract (pose, ROM, IK, presets) free of figures that can't pose; the version bump makes older pages refuse documents they can't hold rather than drop the models silently, and the server guard covers tabs opened before a deploy. The draft gap is accepted rather than moving v2 drafts to a new key: a new key would hide edits made in an old tab after the deploy from new tabs, the case needs two guest tabs open across this one deploy, nobody has static models yet, and the new check (`storedDraftIsNewer`) protects drafts at every later bump. Uniform scale keeps the model's proportions; YXZ is turn, then tilt and roll; the models belong to the composition, so the pose lock covers them. Raycasting a heavy mesh on every move would cost frames, hence picking on presses only — no hover highlight, and a figure behind a static model can still show its hover. The placeholder's label waits for R3F's event source (drei's `Html` mounted earlier stays empty with React 19.3) | Accepted (Supervisor, S8) |
+| 075 | **Resize imported models with one uniform factor** (owner request 2026-12-03: imported VRM/GLB figures must be resizable, also by dragging, "every proportion must stay the same"): scene **v3** adds a figure's optional `modelHeight` (0.3–60 m; absent = the file's height; cleared by *Use mannequin*, kept by *Replace…*, never in My presets), raises the largest static model from 50 m to 60 m and widens the position and camera bounds (±200 m, ±1000 m; S2's engine side); the 2 → 3 migration changes nothing. `resolveFigureModel` returns the model scaled by `modelHeight ÷ its own height` — the loaded model, or the mannequin standing in on a device without the file — so grounding, IK, framing and the gizmos work in world meters unchanged, and the renderer puts the same factor on the rig's root. `setFigureModelHeight` is held by the pose lock and the figure's own lock, keeps the floor clearance and is one undo step per change (a drag through the gesture API). Body model → Height (logarithmic slider, number field, *Reset to file height*); S2's viewport scale handle drives the same action. The server's downgrade guard became per feature (`props`, `modelHeight`, `largeProps` — a static model above 50 m, 1 mm tolerance for rounded scales), each one condition in the same `UPDATE` (§12) | One factor is what "every proportion stays the same" means: lengths, dimensions and grounding samples scale together while rotations — the pose and the ROM — don't change. Scaling inside the resolver keeps a single source of truth for every consumer instead of teaching each one about a scale. A figure-level field leaves the model reference exactly `{ source, id, name, format }` (ADR-052) and is shared by no other reference. A per-feature guard lets a v2 tab keep saving scenes that use nothing v2 lacks; the wider bounds need no guard because v2 pages already refuse v3 documents. Production's v2 bundle already refuses newer guest drafts and scenes (ADR-074's check), so this bump has no draft gap | Accepted (Supervisor, S8) |

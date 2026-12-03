@@ -664,7 +664,7 @@ It appears on the floor next to your figures, selected, and is listed under **Mo
 panel (up to 8 per scene). Its properties have:
 
 - **Size**: the slider and the **Height** field (**Size** for flat models) scale it evenly, in
-  meters;
+  meters, up to 60 m;
 - **Placement**: **X**, **Y** and **Z** in meters, and **Drop to floor**, which puts its lowest point
   on the floor;
 - **Rotation**: **Turn**, **Tilt** and **Roll**, in degrees;
@@ -700,6 +700,24 @@ A model keeps its own materials and proportions, so **Body preset**, **Material*
 **Proportions** are hidden while it is shown, and body presets apply to the mannequin only. Poses,
 presets, handles and lights work as usual. The **Body model** buttons are disabled while the
 figure's pose is locked.
+
+### Resize an imported model
+
+<!-- keywords: resize model, scale model, model size, model height, bigger, smaller, giant, tall, tiny, enlarge, shrink, keep proportions, reset to file height -->
+
+**Height** is under **Body model** in the properties of a figure that shows your own model. Drag the
+slider or type a height in meters: the whole model scales evenly, from 0.3 m to 60 m, so its
+proportions and its pose stay the same and its feet stay on the floor. The slider moves in bigger
+steps at large sizes, so small and very tall figures are both easy to reach. **Reset to file
+height** goes back to the height the model has in its file; its tooltip shows that height.
+
+Each change is one undo step, and so is a whole drag of the slider. The height is saved with the
+scene: **Replace…** and **Duplicate** keep it, **Use mannequin** goes back to the mannequin's own
+height, and your own presets don't store it. On a device without the model's file, the mannequin
+standing in is drawn at the same height.
+
+**Height** is disabled while the figure's pose is locked. The wooden mannequin's height is set with
+**Proportions** → **Height** instead, and static models with their **Size** slider (up to 60 m).
 
 ### When an imported model is missing
 
@@ -844,8 +862,8 @@ pose is locked:
 
 - its rings and handles are hidden, and clicking it shows "Pose locked — unlock to edit";
 - joint sliders, resets and **Whole pose** buttons are disabled;
-- **Body preset**, **Proportions**, **Placement**, **Drop to floor** and the **Body model** buttons
-  are disabled ("Pose locked — unlock to change pose, shape or position.");
+- **Body preset**, **Proportions**, **Placement**, **Drop to floor**, the **Body model** buttons and
+  its **Height** are disabled ("Pose locked — unlock to change pose, shape or position.");
 - presets are refused ("Pose locked — unlock to apply presets.");
 - **Move figure** can't move or turn it, and it can't be deleted;
 - static models can't be moved, turned, resized, replaced or deleted either, and none can be added.
@@ -1701,9 +1719,10 @@ existing character.
 <!-- keywords: own model, custom character, vrm, glb, upload -->
 
 **Use your own model…** in a figure's properties shows a VRM or GLB humanoid model on that figure,
-posed like the mannequin. The file stays on your device; signed in, you can also keep a private
-copy in your account to open it on your other devices. See "Import your own VRM or GLB model" and
-"Open your models on other devices".
+posed like the mannequin, at the file's height or one you set (0.3–60 m). The file stays on your
+device; signed in, you can also keep a private copy in your account to open it on your other
+devices. See "Import your own VRM or GLB model", "Resize an imported model" and "Open your models on
+other devices".
 
 ### Can I share a workspace with someone?
 
