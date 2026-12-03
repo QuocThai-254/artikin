@@ -8,7 +8,7 @@ performance and accessibility reviews are recorded") and is updated until G5 is 
 G6 (model import, v1.1) is reported separately in §10, the model cloud library's QA and security
 pass (ADR-073, 2026-12-02) in §11, the final QA before the push — static models and scene v2
 (ADR-074), S3's fixes of MC-1…MC-5 — in §12, and the final QA of resizing imported models (ADR-075,
-scene v3, release SHA 8f140dd) in §13.** What remains is run by the owner after
+scene v3) in §13, pushed as 2ff71f1 and live.** What remains is run by the owner after
 deploying (§8); watch items are in §9.
 
 ## 1. How to reproduce
@@ -555,8 +555,12 @@ ms, p50 / p95, the range over the three rounds:
   away use 2048 px shadow maps on Auto too (about 6 ms more per posing frame here, 100 MB instead of
   25 MB per bulb): worth a look in the owner's real-GPU check (§8).
 
-**Verdict: ready to push from the QA side — release SHA 8f140dd.** Verify, the full E2E with every
-flag on, compliance on the release SHA, the size cases on scenes (a)–(e) and the v2 → v3 deploy path
+**Verdict: ready to push from the QA side — pushed as 2ff71f1** (the release SHA 8f140dd plus this
+report; supervisor, 2026-12-03). Vercel's status for 2ff71f1 is success. The supervisor's live checks
+at 22:05: `/`, `/editor` and `/api/auth/ok` answer `200`; `/api/models` and `/api/workspaces` answer
+`401` when signed out; the production JavaScript contains "Reset to file height",
+`figure-model-height`, `scale-handle` and `modelHeight`. Verify, the full E2E with every flag on,
+compliance on the release SHA, the size cases on scenes (a)–(e) and the v2 → v3 deploy path
 are green. Person-sized scenes are unchanged pixel for pixel. The shadow tier of scenes of giants
 costs about 6 ms per posing frame, like High, and nothing while orbiting. Nothing calls out of
 localhost. R13 and R14 stay open by decision.

@@ -1,6 +1,6 @@
 # Project history
 
-How Artikin was built, 26 November to 1 December 2026: one supervisor chat and eight child chat sessions. This is a curated summary of the supervisor's notes. The raw notes stay with the owner, outside the repo, because they hold machine and account details. Details live in `docs/PROGRESS.md` (task board and work log), the ADR log in `docs/ARCHITECTURE.md`, and `git log`.
+How Artikin was built, 26 November to 3 December 2026: one supervisor chat and eight child chat sessions. This is a curated summary of the supervisor's notes. The raw notes stay with the owner, outside the repo, because they hold machine and account details. Details live in `docs/PROGRESS.md` (task board and work log), the ADR log in `docs/ARCHITECTURE.md`, and `git log`.
 
 ## How the work was organised
 
@@ -88,6 +88,23 @@ How Artikin was built, 26 November to 1 December 2026: one supervisor chat and e
 - **Static models** (ADR-074; the owner agreed to import models frozen in a pose): scene v2 with `props` and a 1 → 2 migration; a server guard so a tab still running v1 can't drop them. Commits `e41efcf`, `05c6a5c`, `ce2c38d`, `ea951ce`, `3113ea8`. Final QA `b9b1f49`: 304 E2E passed; finding ST-1 accepted with corrected docs (`e93814b`).
 - **Compliance incident**, contained: two agents' test servers loaded the owner's real AI key from `.env.local`, and the assistant specs sent synthetic test data to the real provider. Prevention: E2E builds accept only local mock providers (`6dcfbc8`), the harness blanks the keys and the specs need an explicit opt-in (`f4cd28f`, CMP-13), and AGENTS.md gained two gotchas.
 - PDF updated twice (`8c2d5ba`, `b5d6061`): 42 pages, 24 figures.
+
+### 3 December: a prompt template, the model store, resizing imported models
+
+- `3c86eb3` a reusable supervisor prompt template for multi-agent projects (`docs/SUPERVISOR_PROMPT_TEMPLATE.md`), at the owner's request.
+- **Model store:** the owner created the private Vercel Blob store for the model library, connected for Production and Preview. `MODEL_CLOUD_ALLOWED_EMAILS` stays unset by his choice, so every signed-in user can keep copies within the free limits. The first real upload is the remaining live check.
+- **Resizing imported models** (ADR-075, scene v3). The owner poses giant models and puts people next to them.
+  - A figure's imported model shows at 0.3–60 m with one uniform factor: the **Height** field, **Reset to file height**, or an amber scale handle in the Move tool (`Shift` for fine steps, `Ctrl`/`Cmd` to snap, `Esc` to cancel, one undo step per drag). Static models go up to 60 m and get the same handle.
+  - Positions go to ±200 m and the camera to ±1000 m. A server check per feature keeps a tab still running scene v2 from saving over a resized model or a static model above 50 m.
+  - The editor follows the scene's size from 0.3 to 60 m: camera clipping, orbit and framing, floor and grid, bulbs, shadows and IK handles (ARCHITECTURE §9.14).
+  - Commits `5aa81c9`…`2ff71f1`: S8 the model import, the Height field and static models; S2 the bounds, the handle and the scene scale (`85dce80`); S6 the QA harness and cases.
+- **QA (S6, QA_REPORT §13):**
+  - the mannequin standing in for a 60 m model on a device without its file sank 1.47 m into the floor; fixed in `8419ae1`;
+  - a person's shadow next to a giant lit from about 100 m away was faint and detached from the feet (RSZ-17), which blocked the release. S2 fixed it in `85dce80`: such a bulb gets the next shadow-map tier;
+  - verdict ready to push: 325 E2E passed, 0 failed; the default scene unchanged pixel for pixel; a v2 → v3 deploy simulated with a rollback;
+  - known issues R13 and R14 stay open by decision (PROGRESS §8).
+- Pushed as `2ff71f1`; Vercel deployed it successfully and the live checks passed.
+- PDF updated (`8f140dd`): 43 pages, 25 figures.
 
 ## Lessons for agents
 
