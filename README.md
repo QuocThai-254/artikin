@@ -23,6 +23,7 @@ account. It is a Next.js app built to be hosted on Vercel.
 | [docs/Artikin-Kien-truc.pdf](docs/Artikin-Kien-truc.pdf) | Architecture explainer in Vietnamese for the owner (PDF): components, request flow, AI assistant architecture and guardrails, hosting, data |
 | [docs/pdf-source/](docs/pdf-source/README.md) | Sources of the Vietnamese PDF: HTML, figures, Mermaid sources, OFL fonts and the render scripts |
 | [docs/handoff/](docs/handoff/README.md) | Handoff for continuing in a new chat or account: working agreements, current state, open items and project history |
+| [docs/SUPERVISOR_PROMPT_TEMPLATE.md](docs/SUPERVISOR_PROMPT_TEMPLATE.md) | Reusable system prompt for a supervisor agent that spawns child agents, assigns their work and validates it, with placeholders for a new project's requirements |
 | [docs/PROGRESS.md](docs/PROGRESS.md) | Status, task board, ownership, handoff notes |
 | [docs/TEST_PLAN.md](docs/TEST_PLAN.md) | Test plan: acceptance criteria → test cases, E2E harness, test ids |
 | [docs/QA_REPORT.md](docs/QA_REPORT.md) | Release QA evidence (security, performance, accessibility, hosting cost) and owner-run checks |
