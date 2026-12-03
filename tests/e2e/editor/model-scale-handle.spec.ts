@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import type { Page } from "@playwright/test";
 
 import { generateHumanoidFile } from "@/lib/model-import/testing/humanoid-fixture";
+import { propReferenceSize } from "@/lib/model-import/static-model";
 import type { SceneDocument } from "@/lib/scene";
 
 import { FEATURES, type FeatureName, requireFeatures } from "../fixtures/features";
@@ -208,5 +209,178 @@ test.describe("Scale handle for imported models (ADR-075)", () => {
     await editor.drag(figureLocked, { x: figureLocked.x, y: figureLocked.y - 120 });
     expect((await figure(editor)).modelHeight).toBeUndefined();
     expect((await editor.getHistory()).past).toBe(steps);
+  });
+});
+
+
+// ── Static models (S8) ─────────────────────────────────────────────────────────────────────────────
+
+/** SCL-03 also needs static models and S6's `scaleHandle` flag (forced through E2E_FEATURES until then). */
+function requireStaticModelHandle(): void {
+  requireFeatures("staticModels");
+  const flag = "scaleHandle";
+  if (flag in FEATURES) {
+    requireFeatures(flag as unknown as FeatureName);
+    return;
+  }
+  const forced = (process.env.E2E_FEATURES ?? "").split(",").map((name) => name.trim());
+  test.fixme(
+    !forced.includes("all") && !forced.includes(flag),
+    "Awaiting the scale handle for static models (ADR-075) and the scaleHandle flag",
+  );
+}
+
+/** A generated humanoid without a skeleton (original geometry): it imports as a static model. */
+const STATUE = (() => {
+  const { bytes, fileName } = generateHumanoidFile({ flavor: "mixamo" }, { skeleton: false });
+  const buffer = Buffer.from(bytes);
+  return {
+    file: { name: fileName, mimeType: "model/gltf-binary", buffer },
+    id: createHash("sha256").update(buffer).digest("hex"),
+  };
+})();
+
+type Prop = SceneDocument["props"][number];
+
+function staticStatus(page: Page, id: string): Promise<string | null> {
+  return page.evaluate((modelId) => {
+    const hook = (window as unknown as { __artikinModelImport?: { staticStatus(id: string): string | null } })
+      .__artikinModelImport;
+    return hook ? hook.staticStatus(modelId) : null;
+  }, id);
+}
+
+async function prop(editor: EditorPage, id: string): Promise<Prop> {
+  const found = (await editor.getDocument()).props.find((entry) => entry.id === id);
+  expect(found, id).toBeDefined();
+  return found as Prop;
+}
+
+/** The side the panel's Size field and the handle edit: the statue's height. */
+const side = (p: Prop) => propReferenceSize(p.size, p.transform.scale);
+
+/** Imports the generated statue from Add figure → Import a static model… (device only). */
+async function importStatue(editor: EditorPage): Promise<Prop> {
+  const { page } = editor;
+  await page.getByTestId("toolbar-add-figure").click();
+  await page.getByTestId("add-figure-import-static").click();
+  const dialog = page.getByTestId("model-import-dialog");
+  await expect(dialog).toBeVisible();
+  await dialog.getByTestId("model-import-file-input").setInputFiles(STATUE.file);
+  await dialog.getByTestId("model-import-rights").check();
+  await expect.poll(() => cloudAvailability(page)).not.toBe("unknown");
+  const copy = dialog.getByTestId("model-import-cloud-copy");
+  if ((await copy.count()) > 0) await copy.setChecked(false);
+  await dialog.getByTestId("model-import-submit").click();
+  await expect(dialog).toBeHidden({ timeout: 45_000 });
+  await expect.poll(async () => (await editor.getDocument()).props.length).toBe(1);
+  await expect.poll(() => staticStatus(page, STATUE.id)).toBe("ready");
+  await editor.waitForIdle();
+  const [added] = (await editor.getDocument()).props;
+  if (!added) throw new Error("no static model was added");
+  return added;
+}
+
+/**
+ * The Move tool with the static model selected and its handle on screen, zoomed out until the handle
+ * sits at least a third of the way down the view, so a drag up has room (F doesn't frame static models).
+ */
+async function propScaleHandle(editor: EditorPage, id: string): Promise<Point> {
+  await editor.shortcut("m");
+  await editor.selectInOutliner(id);
+  await editor.waitForIdle();
+  const box = await editor.canvasBox();
+  let handle = await editor.zoomOutUntilVisible({ kind: "scaleHandle" });
+  for (let step = 0; step < 10 && handle.y < box.y + box.height / 3; step += 1) {
+    await editor.wheel(100, 3);
+    await editor.waitForIdle();
+    handle = await editor.project({ kind: "scaleHandle" });
+  }
+  return handle;
+}
+
+test.describe("Scale handle for static models (ADR-075)", () => {
+  test.beforeEach(() => {
+    requireModelResize();
+    requireStaticModelHandle();
+  });
+
+  test("SCL-03 a static model's handle resizes it about its base up to 60 m, one undo step per drag; Escape and the locks hold it @p0", async ({
+    page,
+    editor,
+  }) => {
+    test.setTimeout(180_000);
+    await editor.openGuest();
+    const start = await importStatue(editor);
+    expect(start.transform.position[1], "on the floor").toBe(0);
+    const steps = (await editor.getHistory()).past;
+
+    // Up enlarges it, down shrinks it, about its base like the Size field: place and turn are kept.
+    let handle = await propScaleHandle(editor, start.id);
+    await editor.drag(handle, { x: handle.x, y: handle.y - 120 });
+    await expect.poll(async () => side(await prop(editor, start.id))).toBeGreaterThan(side(start) * 1.3);
+    const bigger = await prop(editor, start.id);
+    expect(bigger.transform.position).toEqual(start.transform.position);
+    expect(bigger.transform.rotation).toEqual(start.transform.rotation);
+    expect((await editor.getHistory()).past, "one undo step per drag").toBe(steps + 1);
+
+    handle = await propScaleHandle(editor, start.id);
+    await editor.drag(handle, { x: handle.x, y: handle.y + 160 });
+    await expect.poll(async () => side(await prop(editor, start.id))).toBeLessThan(side(bigger) / 1.3);
+    const smaller = await prop(editor, start.id);
+    expect(smaller.transform.position).toEqual(start.transform.position);
+    expect((await editor.getHistory()).past).toBe(steps + 2);
+
+    await editor.shortcut("ControlOrMeta+z");
+    await expect.poll(async () => (await prop(editor, start.id)).transform.scale).toBe(bigger.transform.scale);
+    await editor.shortcut("ControlOrMeta+z");
+    await expect.poll(async () => (await prop(editor, start.id)).transform.scale).toBe(start.transform.scale);
+
+    // Big drags up stop at the limit: the largest side (the arm span of this T-posed statue, a little
+    // more than its height) stays within 60 m.
+    const largestSide = (p: Prop) => Math.max(...p.size) * p.transform.scale;
+    for (let attempt = 0; attempt < 6 && largestSide(await prop(editor, start.id)) < 59.9; attempt += 1) {
+      handle = await propScaleHandle(editor, start.id);
+      const box = await editor.canvasBox();
+      await editor.drag(handle, { x: handle.x, y: box.y + 8 });
+    }
+    const largest = await prop(editor, start.id);
+    expect(largestSide(largest)).toBeGreaterThan(59.9);
+    expect(largestSide(largest)).toBeLessThanOrEqual(60 + 1e-3);
+    expect(side(largest)).toBeLessThanOrEqual(largestSide(largest));
+    expect(largest.transform.position).toEqual(start.transform.position);
+
+    // Escape during a drag puts the size back, and nothing is recorded.
+    const stepsBefore = (await editor.getHistory()).past;
+    handle = await propScaleHandle(editor, start.id);
+    await page.mouse.move(handle.x, handle.y);
+    await page.mouse.down();
+    await page.mouse.move(handle.x, handle.y + 80, { steps: 8 });
+    await expect(page.getByTestId("scale-handle-readout")).toHaveText(/^\d+(\.\d+)? m$/);
+    await expect.poll(async () => side(await prop(editor, start.id))).toBeLessThan(side(largest));
+    await editor.shortcut("Escape");
+    await expect.poll(async () => (await prop(editor, start.id)).transform.scale).toBe(largest.transform.scale);
+    await expect(page.getByTestId("scale-handle-readout")).toBeHidden();
+    await page.mouse.move(handle.x, handle.y + 120, { steps: 4 });
+    await page.mouse.up();
+    expect(await prop(editor, start.id)).toEqual(largest);
+    expect((await editor.getHistory()).past).toBe(stepsBefore);
+
+    // The pose lock, then the model's own lock: the handle stays, explains the lock, changes nothing.
+    await editor.setLock("pose", true);
+    let locked = await propScaleHandle(editor, start.id);
+    await editor.drag(locked, { x: locked.x, y: locked.y + 100 });
+    await expect(editor.toast("Pose locked — unlock to edit")).toBeVisible();
+    expect(await prop(editor, start.id)).toEqual(largest);
+    await editor.setLock("pose", false);
+
+    await editor.selectInOutliner(start.id);
+    await page.getByTestId("prop-lock").click();
+    await expect.poll(async () => (await prop(editor, start.id)).locked).toBe(true);
+    locked = await propScaleHandle(editor, start.id);
+    await editor.drag(locked, { x: locked.x, y: locked.y + 100 });
+    await expect(editor.toast("This model is locked — unlock it to edit")).toBeVisible();
+    expect((await prop(editor, start.id)).transform).toEqual(largest.transform);
+    expect((await editor.getHistory()).past).toBe(stepsBefore);
   });
 });

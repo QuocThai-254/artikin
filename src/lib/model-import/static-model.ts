@@ -99,6 +99,24 @@ export function propLowestPoint(
   return -Math.abs(rx) * (w / 2) + Math.min(0, ry * h) - Math.abs(rz) * (d / 2);
 }
 
+/**
+ * Height of the highest corner of the model's bounding box above its pivot (the box's bottom
+ * centre), once turned by `rotation` like `propLowestPoint`: where its scale handle sits (ADR-075).
+ */
+export function propHighestPoint(
+  size: Readonly<Vec3>,
+  scale: number,
+  rotation: Readonly<Vec3>,
+): number {
+  const [w, h, d] = propSceneSize(size, scale);
+  const x = (rotation[0] * Math.PI) / 180;
+  const z = (rotation[2] * Math.PI) / 180;
+  const rx = Math.cos(x) * Math.sin(z);
+  const ry = Math.cos(x) * Math.cos(z);
+  const rz = -Math.sin(x);
+  return Math.abs(rx) * (w / 2) + Math.max(0, ry * h) + Math.abs(rz) * (d / 2);
+}
+
 /** A prop name from the file name: without its extension, at most `maxLength` characters. */
 export function propNameFromFileName(fileName: string, maxLength: number): string {
   const base = fileName.replace(/\.(glb|vrm)$/i, "").trim();

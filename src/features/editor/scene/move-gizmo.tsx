@@ -4,6 +4,7 @@ import { type ThreeEvent, useFrame, useThree } from "@react-three/fiber";
 import { useRef, useState } from "react";
 import * as THREE from "three";
 import { resolveFigureModel } from "@/lib/model-import/figure-model";
+import { PropScaleHandle } from "../model-import/static/prop-scale-handle";
 import { useEditor, useEditorStore } from "../store/context";
 import { canEditPose } from "../store/guards";
 import { setControlsEnabled, setCursor } from "./three-helpers";
@@ -22,7 +23,8 @@ interface TurnDrag {
  * Move tool (PROJECT F3): drag the figure's body across the floor (handled by the mannequin's
  * pointer events) and turn it with this ring lying on the floor around its feet. A figure showing an
  * imported model also gets a scale handle above its head (ADR-075); it stays visible while the figure
- * is locked and then explains the lock instead of dragging.
+ * is locked and then explains the lock instead of dragging. A selected static model gets the same
+ * handle above its box (its turn ring is drawn by `StaticModels`).
  */
 export function MoveGizmo() {
   const id = useEditor((s) => {
@@ -38,11 +40,19 @@ export function MoveGizmo() {
     const m = s.scene.mannequins.find((x) => x.id === sel.mannequinId);
     return m?.model && m.visible ? m.id : null;
   });
+  const propScaleId = useEditor((s) => {
+    if (s.tool !== "move") return null;
+    const sel = s.selection;
+    if (sel.kind !== "prop") return null;
+    const p = s.scene.props.find((x) => x.id === sel.propId);
+    return p?.visible ? p.id : null;
+  });
   // Distinct keys: both are keyed by the figure (remount per figure) and are siblings.
   return (
     <>
       {id && <TurnRing key={`turn-${id}`} mannequinId={id} />}
       {scaleId && <FigureScaleHandle key={`scale-${scaleId}`} mannequinId={scaleId} />}
+      {propScaleId && <PropScaleHandle key={`prop-scale-${propScaleId}`} propId={propScaleId} />}
     </>
   );
 }

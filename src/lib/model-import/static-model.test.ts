@@ -6,6 +6,7 @@ import type { Vec3 } from "@/lib/scene";
 import {
   FALLBACK_PROP_HEIGHT,
   initialPropScale,
+  propHighestPoint,
   propLowestPoint,
   propNameFromFileName,
   propReferenceAxis,
@@ -52,7 +53,7 @@ describe("static model sizing (ADR-074)", () => {
     expect(propSceneSize([1, 2, 3], 0.5)).toEqual([0.5, 1, 1.5]);
   });
 
-  it("finds the lowest corner of the turned bounding box, like three's YXZ rotation", () => {
+  it("finds the lowest and highest corners of the turned bounding box, like three's YXZ rotation", () => {
     const size: Vec3 = [0.6, 1.8, 0.4];
     for (const rotation of [
       [0, 0, 0],
@@ -65,15 +66,20 @@ describe("static model sizing (ADR-074)", () => {
       const deg = THREE.MathUtils.degToRad;
       const euler = new THREE.Euler(deg(rotation[0]), deg(rotation[1]), deg(rotation[2]), "YXZ");
       let lowest = Infinity;
+      let highest = -Infinity;
       for (const x of [-0.3, 0.3])
         for (const y of [0, 1.8])
           for (const z of [-0.2, 0.2]) {
-            lowest = Math.min(lowest, new THREE.Vector3(x, y, z).applyEuler(euler).y);
+            const turned = new THREE.Vector3(x, y, z).applyEuler(euler).y;
+            lowest = Math.min(lowest, turned);
+            highest = Math.max(highest, turned);
           }
       expect(propLowestPoint(size, 1, rotation)).toBeCloseTo(lowest, 9);
+      expect(propHighestPoint(size, 1, rotation)).toBeCloseTo(highest, 9);
     }
     expect(propLowestPoint(size, 1, [0, 90, 0])).toBe(0);
     expect(propLowestPoint(size, 2, [90, 0, 0])).toBeCloseTo(-0.4, 9);
+    expect(propHighestPoint(size, 2, [0, 90, 0])).toBeCloseTo(3.6, 9);
   });
 
   it("names a static model after its file", () => {
