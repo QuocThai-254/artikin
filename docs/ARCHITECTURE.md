@@ -906,7 +906,8 @@ Rules:
 | `createDefaultScene()` | Fresh object: `fig_1` "Figure 1" (`classic-wooden`, wood `#d9b48f`, neutral pose, hips at `[0, 0.98, 0]`), `light_1` "Key light" (`[1.1, 2.4, 0.9]`, 0.45, 4500 K, shadows), ¾ front-left camera (`[3.6, 2.55, 5.35]` → `[0, 1.2, 0]`, 50 mm) that shows the whole figure and the key bulb (S2, approved; unit test in `editor-store.test.ts`). |
 | `createSceneObjectId("fig" \| "light" \| "prop", existingIds?)` | Random id like `fig_k3v9x0qa`, unique within the scene. |
 
-Validation details: positions within ±50 m (camera ±100 m); figure `transform.rotation` is
+Validation details: positions within ±200 m (camera ±1000 m; v3 raised them from ±50 m and ±100 m
+for scenes with figures up to 60 m tall); figure `transform.rotation` is
 `[pitch, yaw, roll]` degrees within ±180 with the semantic signs of PROJECT §7.4 (pitch + = tip
 forward, yaw + = turn toward the figure's left, roll + = lean toward the figure's left); pose angles
 within ±180 before ROM clamping (unknown bones and `hips` are dropped); `proportions` = sparse

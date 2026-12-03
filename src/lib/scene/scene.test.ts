@@ -201,7 +201,7 @@ describe("parseScene", () => {
     ["an invalid object id", (raw: MutableScene) => (first(raw.mannequins).id = "fig 1")],
     ["an empty name", (raw: MutableScene) => (first(raw.mannequins).name = "   ")],
     ["a 41-character name", (raw: MutableScene) => (first(raw.lights).name = "x".repeat(41))],
-    ["a figure placed 60 m away", (raw: MutableScene) => (first(raw.mannequins).transform = { position: [60, 0, 0], rotation: [0, 0, 0] })],
+    ["a figure placed 250 m away", (raw: MutableScene) => (first(raw.mannequins).transform = { position: [250, 0, 0], rotation: [0, 0, 0] })],
   ])("rejects %s", (_label, mutate) => {
     const raw = rawScene();
     mutate(raw);
@@ -330,7 +330,7 @@ describe("static models (scene v2, ADR-074)", () => {
     ["an empty size", (raw) => (raw.props = [rawProp({ size: [0, 0, 0] })])],
     ["a negative size", (raw) => (raw.props = [rawProp({ size: [-1, 1, 1] })])],
     ["a zero scale", (raw) => (raw.props = [rawProp({ transform: propTransform({ scale: 0 }) })])],
-    ["a position beyond 50 m", (raw) => (raw.props = [rawProp({ transform: propTransform({ position: [51, 0, 0] }) })])],
+    ["a position beyond 200 m", (raw) => (raw.props = [rawProp({ transform: propTransform({ position: [201, 0, 0] }) })])],
     ["a rotation beyond 180°", (raw) => (raw.props = [rawProp({ transform: propTransform({ rotation: [0, 181, 0] }) })])],
     ["a model reference without a digest", (raw) => (raw.props = [rawProp({ model: { source: "local", id: "x", name: "a.glb", format: "glb" } })])],
     [
@@ -438,6 +438,54 @@ describe("resized imported models (scene v3, ADR-075)", () => {
     const both = parseSceneOrThrow({ ...rawSceneWithModel(20), props: [rawProp({ transform: propTransform({ scale: 27.8 }) })] });
     expect(droppedByOlderVersion(both, 1)).toEqual(["props", "modelHeight"]);
     expect(droppedByOlderVersion(both, 2)).toEqual(["modelHeight", "largeProps"]);
+  });
+
+  /** A scene laid out for a 60 m figure: camera ~935 m away, bulb ~180 m out (bounds raised in v3). */
+  function rawGiantScene(version: number = SCENE_VERSION): MutableScene {
+    const raw = rawSceneWithModel(60);
+    raw.version = version;
+    first(raw.mannequins).transform = { position: [120, 31, -40], rotation: [0, 0, 0] };
+    first(raw.lights).position = [90, 150, -60];
+    raw.camera.position = [-520, 610, 480];
+    raw.camera.target = [0, 30, 0];
+    raw.props = [rawProp({ transform: propTransform({ position: [-180, 0, 150] }) })];
+    return raw;
+  }
+
+  it("keeps a v2 document within the old bounds unchanged", () => {
+    const raw = rawScene();
+    raw.version = 2;
+    first(raw.mannequins).transform = { position: [50, 0.95, -50], rotation: [0, 90, 0] };
+    first(raw.lights).position = [-50, 50, 50];
+    raw.camera.position = [100, 100, -100];
+    raw.camera.target = [-100, 0, 100];
+    raw.props = [rawProp({ transform: propTransform({ position: [50, 0, -50] }) })];
+    const { scene, migratedFrom } = expectOk(parseScene(raw));
+    expect(migratedFrom).toBe(2);
+    expect(scene.mannequins[0]?.transform).toEqual({ position: [50, 0.95, -50], rotation: [0, 90, 0] });
+    expect(scene.lights[0]?.position).toEqual([-50, 50, 50]);
+    expect(scene.camera).toMatchObject({ position: [100, 100, -100], target: [-100, 0, 100] });
+    expect(scene.props[0]?.transform.position).toEqual([50, 0, -50]);
+  });
+
+  it("accepts positions up to 200 m and a camera up to 1000 m away", () => {
+    const { scene } = expectOk(parseScene(JSON.stringify(rawGiantScene())));
+    expect(scene.mannequins[0]).toMatchObject({ modelHeight: 60, transform: { position: [120, 31, -40] } });
+    expect(scene.lights[0]?.position).toEqual([90, 150, -60]);
+    expect(scene.camera).toMatchObject({ position: [-520, 610, 480], target: [0, 30, 0] });
+    expect(scene.props[0]?.transform.position).toEqual([-180, 0, 150]);
+  });
+
+  it.each<[string, (raw: MutableScene) => void]>([
+    ["a figure beyond 200 m", (raw) => (first(raw.mannequins).transform = { position: [200.5, 31, 0], rotation: [0, 0, 0] })],
+    ["a bulb beyond 200 m", (raw) => (first(raw.lights).position = [0, 201, 0])],
+    ["a static model beyond 200 m", (raw) => (raw.props = [rawProp({ transform: propTransform({ position: [0, 0, -201] }) })])],
+    ["a camera beyond 1000 m", (raw) => (raw.camera.position = [1001, 10, 0])],
+    ["a camera target beyond 1000 m", (raw) => (raw.camera.target = [0, -1000.5, 0])],
+  ])("still rejects %s", (_label, mutate) => {
+    const raw = rawGiantScene();
+    mutate(raw);
+    expect(expectError(parseScene(raw)).code).toBe("VALIDATION_ERROR");
   });
 });
 

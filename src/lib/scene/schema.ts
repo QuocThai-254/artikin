@@ -15,8 +15,9 @@ import { POSABLE_BONE_NAMES, isPosableBoneName } from "@/lib/mannequin/bones";
  * editor store (ARCHITECTURE §8). Change only in a backward-compatible way; a breaking change
  * bumps `SCENE_VERSION` and adds a migration step in `parse.ts`. v2 (ADR-074) added `props`
  * (static models); v1 documents are migrated with none. v3 (ADR-075) added a figure's
- * `modelHeight` and raised the largest static model from 50 m to 60 m; v2 documents migrate
- * unchanged.
+ * `modelHeight` and raised the largest static model from 50 m to 60 m; for scenes with such large
+ * figures it also raised the position bounds from ±50 m to ±200 m and the camera's from ±100 m to
+ * ±1000 m. v2 documents migrate unchanged.
  */
 export const SCENE_VERSION = 3;
 
@@ -25,10 +26,10 @@ export const SCENE_VERSION = 3;
  * by the pose clamp hook of `parseScene` (S2's `rom.ts`), not by this schema.
  */
 export const SCENE_BOUNDS = {
-  /** Max |x|, |y|, |z| of figure (hips) and light positions, in meters. */
-  maxPositionMeters: 50,
-  /** Max |x|, |y|, |z| of the camera position and target, in meters. */
-  maxCameraMeters: 100,
+  /** Max |x|, |y|, |z| of figure (hips), light and static model positions, in meters (raised in v3, was 50). */
+  maxPositionMeters: 200,
+  /** Max |x|, |y|, |z| of the camera position and target, in meters (raised in v3, was 100). */
+  maxCameraMeters: 1000,
   /** Max |pitch|, |yaw|, |roll| of a figure's orientation, in degrees. */
   maxOrientationDegrees: 180,
   /** Max |value| of a semantic pose angle, in degrees (sanity bound before ROM clamping). */
