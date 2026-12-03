@@ -7,15 +7,16 @@ import {
   SceneObjectIdSchema,
   SceneParseFailure,
   SceneTooLargeError,
-  collectionsAddedSince,
   createDefaultScene,
   createSceneObjectId,
   droppedByOlderVersion,
+  featuresAddedSince,
   measureSceneBytes,
   migrateRawScene,
   parseScene,
   parseSceneOrThrow,
   rawSceneVersion,
+  sceneHasFeature,
   serializeScene,
   type ParseSceneResult,
   type PoseClampHook,
@@ -309,7 +310,7 @@ describe("static models (scene v2, ADR-074)", () => {
     expect(scene.props).toEqual([{ ...rawProp(), visible: true, locked: false }]);
   });
 
-  it("clamps the scale so the largest side stays between 1 cm and 50 m, and huge file sizes", () => {
+  it("clamps the scale so the largest side stays between 1 cm and 60 m, and huge file sizes", () => {
     const raw = rawScene();
     raw.props = [
       rawProp({ id: "prop_big", transform: propTransform({ scale: 100 }) }),
@@ -317,7 +318,7 @@ describe("static models (scene v2, ADR-074)", () => {
       rawProp({ id: "prop_huge_file", size: [2e6, 1, 1], transform: propTransform({ scale: 1e-5 }) }),
     ];
     const [big, small, hugeFile] = expectOk(parseScene(raw)).scene.props;
-    expect(big?.transform.scale).toBeCloseTo(50 / 1.8, 9);
+    expect(big?.transform.scale).toBeCloseTo(60 / 1.8, 9);
     expect(small?.transform.scale).toBeCloseTo(0.01 / 1.8, 9);
     expect(hugeFile?.size).toEqual([1e6, 1, 1]);
     expect(hugeFile?.transform.scale).toBe(1e-5);
@@ -350,9 +351,8 @@ describe("static models (scene v2, ADR-074)", () => {
 
   it("tells what saving an older-version document over a scene would drop", () => {
     const withProp = parseSceneOrThrow({ ...rawScene(), props: [rawProp()] });
-    expect(collectionsAddedSince(1)).toEqual(["props"]);
-    expect(collectionsAddedSince(SCENE_VERSION)).toEqual([]);
     expect(droppedByOlderVersion(withProp, 1)).toEqual(["props"]);
+    expect(droppedByOlderVersion(withProp, 2)).toEqual([]);
     expect(droppedByOlderVersion(withProp, SCENE_VERSION)).toEqual([]);
     expect(droppedByOlderVersion(createDefaultScene(), 1)).toEqual([]);
   });
@@ -369,6 +369,75 @@ describe("static models (scene v2, ADR-074)", () => {
     const id = createSceneObjectId("prop", ["prop_a"]);
     expect(id).toMatch(/^prop_[0-9a-z]{8}$/);
     expect(SceneObjectIdSchema.safeParse(id).success).toBe(true);
+  });
+});
+
+const FIGURE_MODEL = { source: "local", id: MODEL_ID, name: "figure.vrm", format: "vrm" };
+
+/** The default scene with its figure showing an imported model (ADR-052), optionally resized. */
+function rawSceneWithModel(modelHeight?: unknown): MutableScene {
+  const raw = rawScene();
+  const figure = first(raw.mannequins);
+  figure.model = FIGURE_MODEL;
+  if (modelHeight !== undefined) figure.modelHeight = modelHeight;
+  return raw;
+}
+
+describe("resized imported models (scene v3, ADR-075)", () => {
+  it("migrates v1 and v2 documents unchanged", () => {
+    for (const version of [1, 2]) {
+      const raw = rawSceneWithModel();
+      raw.version = version;
+      if (version === 1) delete raw.props;
+      const { scene, migratedFrom } = expectOk(parseScene(raw));
+      expect(migratedFrom).toBe(version);
+      expect(scene.version).toBe(SCENE_VERSION);
+      expect(scene.mannequins[0]?.model).toEqual(FIGURE_MODEL);
+      expect(scene.mannequins[0]).not.toHaveProperty("modelHeight");
+    }
+  });
+
+  it("round-trips a figure's model height and clamps it to 0.3–60 m", () => {
+    expect(expectOk(parseScene(JSON.stringify(rawSceneWithModel(42.5)))).scene.mannequins[0]?.modelHeight).toBe(42.5);
+    expect(expectOk(parseScene(rawSceneWithModel(500))).scene.mannequins[0]?.modelHeight).toBe(60);
+    expect(expectOk(parseScene(rawSceneWithModel(0.01))).scene.mannequins[0]?.modelHeight).toBe(0.3);
+  });
+
+  it("drops a model height on a figure without a model", () => {
+    const raw = rawScene();
+    first(raw.mannequins).modelHeight = 12;
+    expect(expectOk(parseScene(raw)).scene.mannequins[0]).not.toHaveProperty("modelHeight");
+  });
+
+  it.each([0, -2, "12", null])("rejects a model height of %j", (modelHeight) => {
+    expect(expectError(parseScene(rawSceneWithModel(modelHeight))).code).toBe("VALIDATION_ERROR");
+  });
+
+  it("lists what each older version can't carry", () => {
+    expect(featuresAddedSince(1)).toEqual(["props", "modelHeight", "largeProps"]);
+    expect(featuresAddedSince(2)).toEqual(["modelHeight", "largeProps"]);
+    expect(featuresAddedSince(SCENE_VERSION)).toEqual([]);
+  });
+
+  it("tells what a v2 document saved over a v3 scene would drop", () => {
+    const resized = parseSceneOrThrow(rawSceneWithModel(20));
+    expect(sceneHasFeature(resized, "modelHeight")).toBe(true);
+    expect(droppedByOlderVersion(resized, 2)).toEqual(["modelHeight"]);
+    expect(droppedByOlderVersion(parseSceneOrThrow(rawSceneWithModel()), 2)).toEqual([]);
+
+    // 50 m was v2's largest static model. Scales keep six significant digits, so v2's limit is stored
+    // as 27.7778 (50.00004 m); 27.8 makes 50.04 m.
+    const atV2Limit = parseSceneOrThrow({ ...rawScene(), props: [rawProp({ transform: propTransform({ scale: 27.7778 }) })] });
+    const fits = parseSceneOrThrow({ ...rawScene(), props: [rawProp({ transform: propTransform({ scale: 27.7 }) })] });
+    const large = parseSceneOrThrow({ ...rawScene(), props: [rawProp({ transform: propTransform({ scale: 27.8 }) })] });
+    expect(droppedByOlderVersion(atV2Limit, 2)).toEqual([]);
+    expect(droppedByOlderVersion(fits, 2)).toEqual([]);
+    expect(droppedByOlderVersion(large, 2)).toEqual(["largeProps"]);
+    // A v1 document can't carry static models at all: no separate "large" entry.
+    expect(droppedByOlderVersion(large, 1)).toEqual(["props"]);
+    const both = parseSceneOrThrow({ ...rawSceneWithModel(20), props: [rawProp({ transform: propTransform({ scale: 27.8 }) })] });
+    expect(droppedByOlderVersion(both, 1)).toEqual(["props", "modelHeight"]);
+    expect(droppedByOlderVersion(both, 2)).toEqual(["modelHeight", "largeProps"]);
   });
 });
 

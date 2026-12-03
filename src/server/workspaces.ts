@@ -1,6 +1,6 @@
 import "server-only";
 
-import { and, asc, desc, eq, sql } from "drizzle-orm";
+import { and, asc, desc, eq, sql, type SQL } from "drizzle-orm";
 import { z } from "zod";
 
 import {
@@ -19,14 +19,17 @@ import { db as appDb, type Database } from "@/lib/db";
 import { user, workspace, type NewWorkspaceRow } from "@/lib/db/schema";
 import { clampPose } from "@/lib/mannequin/pose-math";
 import {
-  collectionsAddedSince,
   createDefaultScene,
   droppedByOlderVersion,
+  featuresAddedSince,
+  LARGE_PROP_SIZE,
   parseScene,
   rawSceneVersion,
   SCENE_VERSION,
+  V2_MAX_PROP_SIZE,
   type ParseSceneOptions,
   type SceneDocument,
+  type SceneFeature,
 } from "@/lib/scene";
 
 import {
@@ -191,18 +194,34 @@ function parseThumbnail(value: string | null): string | null {
   throw new ValidationError(message, [{ path: "thumbnail", message }]);
 }
 
-const ADDED_COLLECTION_LABELS: Record<ReturnType<typeof collectionsAddedSince>[number], string> = {
+const FEATURE_LABELS: Record<SceneFeature, string> = {
   props: "static models",
+  modelHeight: "resized imported models",
+  largeProps: `static models larger than ${V2_MAX_PROP_SIZE} m`,
 };
 
 /**
- * A save from a page still running an older scene version would drop what that version can't hold
- * (ADR-074). That page shows this message (its autosave reports `400 VALIDATION_ERROR` as it is).
+ * SQL condition that holds while the stored scene doesn't use `feature` (`sceneHasFeature` in
+ * `@/lib/scene`, evaluated on the row being updated, ADR-074 / ADR-075).
  */
-function olderVersionError(
-  dropped: readonly (keyof typeof ADDED_COLLECTION_LABELS)[],
-): ValidationError {
-  const what = dropped.map((key) => ADDED_COLLECTION_LABELS[key]).join(" and ");
+function featureAbsent(feature: SceneFeature): SQL {
+  switch (feature) {
+    case "props":
+      return sql`jsonb_array_length(coalesce(${workspace.scene} -> 'props', '[]'::jsonb)) = 0`;
+    case "modelHeight":
+      return sql`not exists (select 1 from jsonb_array_elements(coalesce(${workspace.scene} -> 'mannequins', '[]'::jsonb)) as figure(item) where figure.item -> 'modelHeight' is not null)`;
+    case "largeProps":
+      return sql`not exists (select 1 from jsonb_array_elements(coalesce(${workspace.scene} -> 'props', '[]'::jsonb)) as prop(item) where greatest((prop.item #>> '{size,0}')::float8, (prop.item #>> '{size,1}')::float8, (prop.item #>> '{size,2}')::float8) * (prop.item #>> '{transform,scale}')::float8 > ${LARGE_PROP_SIZE}::float8)`;
+  }
+}
+
+/**
+ * A save from a page still running an older scene version would drop what that version can't hold
+ * (ADR-074, ADR-075). That page shows this message (its autosave reports `400 VALIDATION_ERROR`
+ * as it is).
+ */
+function olderVersionError(dropped: readonly SceneFeature[]): ValidationError {
+  const what = dropped.map((feature) => FEATURE_LABELS[feature]).join(" and ");
   const message = `This workspace now has ${what}, which this page can't show. Reload the page to keep editing; your latest changes in this tab weren't saved.`;
   return new ValidationError(message, [{ path: "scene.version", message }]);
 }
@@ -373,14 +392,10 @@ export function createWorkspaceService(options: WorkspaceServiceOptions): Worksp
         conditions.push(eq(workspace.updatedAt, new Date(input.baseUpdatedAt)));
       }
       // A scene of an older version (a tab still running it, e.g. its "Overwrite with mine") must not
-      // replace collections that version can't hold (ADR-074): the update only matches while they're
-      // empty, in the same statement, so no concurrent save can slip in between.
-      const added = collectionsAddedSince(incomingVersion);
-      for (const key of added) {
-        conditions.push(
-          sql`jsonb_array_length(coalesce(${workspace.scene} -> ${key}::text, '[]'::jsonb)) = 0`,
-        );
-      }
+      // replace what that version can't hold (ADR-074, ADR-075): the update only matches while the
+      // stored scene doesn't use it, in the same statement, so no concurrent save can slip in between.
+      const added = featuresAddedSince(incomingVersion);
+      for (const feature of added) conditions.push(featureAbsent(feature));
       const [row] = await db
         .update(workspace)
         .set({ ...changes, updatedAt: NEXT_UPDATED_AT })

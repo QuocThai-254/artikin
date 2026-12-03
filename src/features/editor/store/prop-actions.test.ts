@@ -78,9 +78,9 @@ describe("static models in the editor store (ADR-074)", () => {
       scale: 2,
     });
     s().setPropTransform(id, { scale: 100 });
-    expect(prop(id).transform.scale).toBeCloseTo(50 / 1.8, 4);
+    expect(prop(id).transform.scale).toBeCloseTo(60 / 1.8, 4);
     s().setPropTransform(id, { scale: -1 });
-    expect(prop(id).transform.scale).toBeCloseTo(50 / 1.8, 4);
+    expect(prop(id).transform.scale).toBeCloseTo(60 / 1.8, 4);
     s().setPropTransform(id, { scale: 2 });
 
     s().dropPropToFloor(id);

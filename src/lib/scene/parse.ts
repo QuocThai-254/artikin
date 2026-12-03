@@ -79,32 +79,65 @@ export const SCENE_MIGRATIONS: Readonly<Record<number, SceneMigration>> = {
   // v2 (ADR-074) added static models; v1 documents had none (v1 dropped unknown keys, so a stray
   // `props` key can't be meaningful).
   1: (doc) => ({ ...doc, props: [] }),
+  // v3 (ADR-075) added a figure's `modelHeight` and allows larger static models: a v2 document is
+  // already a valid v3 one.
+  2: (doc) => doc,
 };
 
 /**
- * Top-level collections each version added (ADR-074). A document of an older version can't hold
- * them, so saving it over a newer one would drop them.
+ * What a scene version added that a document of an older version can't carry (ADR-074, ADR-075):
+ * - `props`: static models (v2);
+ * - `modelHeight`: a figure showing its imported model at its own height (v3);
+ * - `largeProps`: a static model larger than v2's 50 m (v3).
+ * Saving such an older document over a scene that has them would drop them.
  */
-export const SCENE_COLLECTIONS_ADDED: Readonly<Record<number, readonly ("props")[]>> = {
+export type SceneFeature = "props" | "modelHeight" | "largeProps";
+
+export const SCENE_FEATURES_ADDED: Readonly<Record<number, readonly SceneFeature[]>> = {
   2: ["props"],
+  3: ["modelHeight", "largeProps"],
 };
 
-/** Collections that a document of `version` can't hold (empty for the current version). */
-export function collectionsAddedSince(version: number): ("props")[] {
-  const added: ("props")[] = [];
+/** The largest static model a v2 document can hold, in meters. */
+export const V2_MAX_PROP_SIZE = 50;
+
+/**
+ * Static models larger than this (meters) need v3. 1 mm above `V2_MAX_PROP_SIZE`: stored scales
+ * keep six significant digits, so a model placed at v2's limit can measure a fraction of a
+ * millimetre more.
+ */
+export const LARGE_PROP_SIZE = V2_MAX_PROP_SIZE + 0.001;
+
+/** Features that a document of `version` can't carry (empty for the current version). */
+export function featuresAddedSince(version: number): SceneFeature[] {
+  const added: SceneFeature[] = [];
   for (let next = version + 1; next <= SCENE_VERSION; next += 1) {
-    added.push(...(SCENE_COLLECTIONS_ADDED[next] ?? []));
+    added.push(...(SCENE_FEATURES_ADDED[next] ?? []));
   }
   return added;
 }
 
+/** Whether a (current) scene uses `feature`. */
+export function sceneHasFeature(scene: SceneDocument, feature: SceneFeature): boolean {
+  switch (feature) {
+    case "props":
+      return scene.props.length > 0;
+    case "modelHeight":
+      return scene.mannequins.some((m) => m.modelHeight !== undefined);
+    case "largeProps":
+      return scene.props.some((p) => Math.max(...p.size) * p.transform.scale > LARGE_PROP_SIZE);
+  }
+}
+
 /**
- * The non-empty collections of `stored` (a current document) that a document of `version` can't
- * hold: replacing `stored` by that older document would drop them (e.g. a tab still running an
- * older version saving over a scene with static models).
+ * The features of `stored` (a current document) that a document of `version` can't carry:
+ * replacing `stored` by that older document would drop them (e.g. a tab still running an older
+ * version saving over a scene with static models). `largeProps` isn't repeated when `props` is
+ * already there.
  */
-export function droppedByOlderVersion(stored: SceneDocument, version: number): ("props")[] {
-  return collectionsAddedSince(version).filter((key) => stored[key].length > 0);
+export function droppedByOlderVersion(stored: SceneDocument, version: number): SceneFeature[] {
+  const dropped = featuresAddedSince(version).filter((feature) => sceneHasFeature(stored, feature));
+  return dropped.includes("props") ? dropped.filter((feature) => feature !== "largeProps") : dropped;
 }
 
 /** The `version` of an unparsed scene (object or JSON text), or `null` when it has none. */

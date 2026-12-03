@@ -64,6 +64,7 @@ import {
   type SceneProp,
   type Vec3,
   SCENE_BOUNDS,
+  clampFigureModelHeight,
   clampPropScale,
   createDefaultScene,
   createSceneObjectId,
@@ -230,6 +231,14 @@ export interface EditorState {
    * measured on the model, so the mannequin fallback matches it). Keeps the floor clearance.
    */
   setMannequinModel: (mannequinId: string, model: MannequinModelRef | null, options?: { proportions?: ProportionOverrides }) => void;
+  /**
+   * Shows the figure's imported model at `height` meters (ADR-075; `null` = the file's own height),
+   * one uniform factor so proportions and the pose stay the same (0.3–60 m, millimetres). Only for
+   * figures showing a model; held by the pose lock and the figure's own lock; keeps the floor
+   * clearance. A drag: `beginGesture()`, this action on every move, then `endGesture()` (one undo
+   * step) or `cancelGesture()`.
+   */
+  setFigureModelHeight: (mannequinId: string, height: number | null) => void;
   // ── static models (ADR-074) ────────────────────────────────────────────────────────────
   /**
    * Adds a static model showing an imported file (8 per scene; not while the pose is locked) on the
@@ -819,8 +828,25 @@ export function createEditorStore(init: { document?: unknown; persistence?: Part
               }
               const next: SceneMannequin = { ...m, proportions };
               if (ref) next.model = ref.data;
-              else delete next.model;
+              else {
+                // Back to the mannequin: its size comes from its proportions again (ADR-075).
+                delete next.model;
+                delete next.modelHeight;
+              }
               return JSON.stringify(next) === JSON.stringify(m) ? m : keepClearance(m, next);
+            });
+          },
+          setFigureModelHeight: (id, height) => {
+            if (height !== null && !Number.isFinite(height)) return;
+            if (!guardPose(id)) return;
+            updateMannequin(id, (m) => {
+              if (!m.model) return m;
+              const target = height === null ? undefined : round(clampFigureModelHeight(height), 3);
+              if (target === m.modelHeight) return m;
+              const next: SceneMannequin = { ...m };
+              if (target === undefined) delete next.modelHeight;
+              else next.modelHeight = target;
+              return keepClearance(m, next);
             });
           },
           setMaterial: (id, material) =>

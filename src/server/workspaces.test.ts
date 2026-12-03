@@ -58,8 +58,8 @@ function posedScene(): SceneDocument {
   return scene;
 }
 
-/** The default scene with one static model (scene v2, ADR-074). */
-function sceneWithProp(): SceneDocument {
+/** The default scene with one static model (scene v2, ADR-074), 1.8 m tall × `scale`. */
+function sceneWithProp(scale = 1): SceneDocument {
   return {
     ...createDefaultScene(),
     props: [
@@ -68,7 +68,7 @@ function sceneWithProp(): SceneDocument {
         name: "Statue",
         model: { source: "local", id: "ab".repeat(32), name: "statue.glb", format: "glb" },
         size: [0.6, 1.8, 0.5],
-        transform: { position: [1, 0, 0], rotation: [0, 0, 0], scale: 1 },
+        transform: { position: [1, 0, 0], rotation: [0, 0, 0], scale },
         visible: true,
         locked: false,
       },
@@ -76,11 +76,27 @@ function sceneWithProp(): SceneDocument {
   };
 }
 
+/** The default scene whose figure shows an imported model, at `modelHeight` if given (ADR-075). */
+function sceneWithModelHeight(modelHeight?: number): SceneDocument {
+  const scene = createDefaultScene();
+  scene.mannequins = scene.mannequins.map((figure) => ({
+    ...figure,
+    model: { source: "local", id: "cd".repeat(32), name: "figure.vrm", format: "vrm" },
+    ...(modelHeight !== undefined ? { modelHeight } : {}),
+  }));
+  return scene;
+}
+
 /** The default scene as a page still running scene v1 sends it: no `props`. */
 function v1Scene(): Record<string, unknown> {
   const scene: Record<string, unknown> = { ...createDefaultScene(), version: 1 };
   delete scene.props;
   return scene;
+}
+
+/** The default scene as a page still running scene v2 sends it. */
+function v2Scene(): Record<string, unknown> {
+  return { ...createDefaultScene(), version: 2 };
 }
 
 const OLDER_VERSION_MESSAGE =
@@ -479,6 +495,49 @@ describe("workspace service (in-memory PGlite)", () => {
         .update(userId, created.id, { scene: v1Scene(), baseUpdatedAt: cleared.updatedAt })
         .catch((caught: unknown) => caught);
       expect(stale).toBeInstanceOf(WorkspaceConflictError);
+    });
+
+    it("refuses a v2 scene over resized imported models or static models above 50 m (ADR-075)", async () => {
+      const userId = await createUser();
+      const cases: [SceneDocument, string][] = [
+        [sceneWithModelHeight(24), "resized imported models"],
+        [sceneWithProp(28), "static models larger than 50 m"],
+      ];
+      for (const [scene, what] of cases) {
+        const created = await service.create(userId, {});
+        const saved = await service.update(userId, created.id, { scene });
+        for (const baseUpdatedAt of [undefined, saved.updatedAt]) {
+          const refused = await service
+            .update(userId, created.id, {
+              scene: v2Scene(),
+              ...(baseUpdatedAt ? { baseUpdatedAt } : {}),
+            })
+            .catch((caught: unknown) => caught);
+          expect(refused).toBeInstanceOf(ValidationError);
+          expect(refused).toMatchObject({
+            status: 400,
+            message: `This workspace now has ${what}, which this page can't show. Reload the page to keep editing; your latest changes in this tab weren't saved.`,
+          });
+        }
+        expect((await service.get(userId, created.id)).updatedAt).toBe(saved.updatedAt);
+      }
+    });
+
+    it("saves a v2 scene over a v3 scene that uses nothing v2 lacks", async () => {
+      const userId = await createUser();
+      const created = await service.create(userId, {});
+      // A model at its file's height and a static model at v2's 50 m limit (scale rounded).
+      const scene = { ...sceneWithProp(27.7778), mannequins: sceneWithModelHeight().mannequins };
+      const saved = await service.update(userId, created.id, { scene });
+      const next = await service.update(userId, created.id, {
+        scene: v2Scene(),
+        baseUpdatedAt: saved.updatedAt,
+      });
+      expect((await service.get(userId, created.id)).scene).toMatchObject({
+        version: SCENE_VERSION,
+        props: [],
+      });
+      expect(Date.parse(next.updatedAt)).toBeGreaterThan(Date.parse(saved.updatedAt));
     });
 
     it("sets and clears thumbnails (PNG, JPEG, WebP), answering with a versioned URL, never the image", async () => {

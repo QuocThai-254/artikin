@@ -11,12 +11,14 @@ import {
 import { POSABLE_BONE_NAMES, isPosableBoneName } from "@/lib/mannequin/bones";
 
 /**
- * Scene document v2 — the shared contract stored in `workspace.scene`, guest drafts and the
+ * Scene document v3 — the shared contract stored in `workspace.scene`, guest drafts and the
  * editor store (ARCHITECTURE §8). Change only in a backward-compatible way; a breaking change
  * bumps `SCENE_VERSION` and adds a migration step in `parse.ts`. v2 (ADR-074) added `props`
- * (static models); v1 documents are migrated with none.
+ * (static models); v1 documents are migrated with none. v3 (ADR-075) added a figure's
+ * `modelHeight` and raised the largest static model from 50 m to 60 m; v2 documents migrate
+ * unchanged.
  */
-export const SCENE_VERSION = 2;
+export const SCENE_VERSION = 3;
 
 /**
  * Numeric bounds of scene values. Per-bone range-of-motion limits are narrower and are applied
@@ -37,10 +39,12 @@ export const SCENE_BOUNDS = {
   focalLength: { min: 18, max: 200 },
   /** Light color temperature, in Kelvin (PROJECT F5). */
   colorTemperature: { min: 2000, max: 10000 },
-  /** Largest dimension of a static model in the scene, in meters (ADR-074). */
-  propSize: { min: 0.01, max: 50 },
+  /** Largest dimension of a static model in the scene, in meters (ADR-074; 50 m before v3). */
+  propSize: { min: 0.01, max: 60 },
   /** Largest stored bounding-box dimension of a static model's file, in the file's own units. */
   propFileSize: { max: 1e6 },
+  /** Height a figure shows its imported model at, in meters (ADR-075). */
+  figureModelHeight: { min: 0.3, max: 60 },
 } as const;
 
 const boundedNumber = (min: number, max: number) => z.number().min(min).max(max);
@@ -191,19 +195,37 @@ export const FigureTransformSchema = z.object({
   rotation: vec3Of(orientationComponent),
 });
 
-export const SceneMannequinSchema = z.object({
-  id: SceneObjectIdSchema,
-  name: z.string().trim().min(1).max(FIGURE_NAME_MAX_LENGTH),
-  presetId: BodyPresetIdSchema,
-  proportions: ProportionOverridesSchema.default({}),
-  material: MannequinMaterialSchema,
-  transform: FigureTransformSchema,
-  pose: ScenePoseSchema.default({}),
-  locked: z.boolean().default(false),
-  visible: z.boolean().default(true),
-  /** Optional user-imported model shown instead of the procedural mannequin (S8, additive). */
-  model: MannequinModelRefSchema.optional(),
-});
+/** Clamps a figure's model height into `SCENE_BOUNDS.figureModelHeight` (ADR-075). */
+export function clampFigureModelHeight(height: number): number {
+  const { min, max } = SCENE_BOUNDS.figureModelHeight;
+  return Math.min(max, Math.max(min, height));
+}
+
+export const SceneMannequinSchema = z
+  .object({
+    id: SceneObjectIdSchema,
+    name: z.string().trim().min(1).max(FIGURE_NAME_MAX_LENGTH),
+    presetId: BodyPresetIdSchema,
+    proportions: ProportionOverridesSchema.default({}),
+    material: MannequinMaterialSchema,
+    transform: FigureTransformSchema,
+    pose: ScenePoseSchema.default({}),
+    locked: z.boolean().default(false),
+    visible: z.boolean().default(true),
+    /** Optional user-imported model shown instead of the procedural mannequin (S8, additive). */
+    model: MannequinModelRefSchema.optional(),
+    /**
+     * Height the imported model is shown at, in meters (v3, ADR-075): one uniform factor over the
+     * model's own height, so its proportions and pose are kept. Absent = the file's own height.
+     * Clamped on read; dropped when the figure shows the mannequin.
+     */
+    modelHeight: z.number().positive().transform(clampFigureModelHeight).optional(),
+  })
+  .transform(({ modelHeight, ...figure }) => {
+    const out: typeof figure & { modelHeight?: number } = figure;
+    if (figure.model && modelHeight !== undefined) out.modelHeight = modelHeight;
+    return out;
+  });
 
 export const LIGHT_KINDS = ["bulb"] as const;
 

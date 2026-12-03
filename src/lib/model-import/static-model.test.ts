@@ -42,13 +42,13 @@ describe("static model sizing (ADR-074)", () => {
     expect(propReferenceAxis([3, 0.01, 2])).toBe(0);
     expect(scaleForReferenceSize([0.6, 1.8, 0.5], 0.9)).toBeCloseTo(0.5, 12);
     expect(propReferenceSize([0.6, 1.8, 0.5], 0.5)).toBeCloseTo(0.9, 12);
-    // Clamped like stored scales: the largest side stays at most 50 m.
+    // Clamped like stored scales: the largest side stays at most 60 m.
     expect(
       propReferenceSize([0.6, 1.8, 0.5], scaleForReferenceSize([0.6, 1.8, 0.5], 1000)),
-    ).toBeCloseTo(50, 9);
+    ).toBeCloseTo(60, 9);
     const range = referenceSizeRange([2, 1, 4]);
     expect(range.min).toBeCloseTo(0.0025, 12);
-    expect(range.max).toBeCloseTo(12.5, 12);
+    expect(range.max).toBeCloseTo(15, 12);
     expect(propSceneSize([1, 2, 3], 0.5)).toEqual([0.5, 1, 1.5]);
   });
 
