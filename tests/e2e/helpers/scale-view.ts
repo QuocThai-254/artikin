@@ -314,6 +314,18 @@ export async function regionAt(
   };
 }
 
+/**
+ * A screenshot of the 3D view for pixel comparisons: render on demand idle, toasts hidden. A toast
+ * that closes between two shots would otherwise count as a change (it covers the canvas' lower right
+ * corner, e.g. over a figure's silhouette).
+ */
+export async function viewShot(editor: EditorPage): Promise<Buffer> {
+  await editor.waitForIdle();
+  return editor.canvas.screenshot({
+    style: "[data-sonner-toaster] { visibility: hidden !important; }",
+  });
+}
+
 /** Waits until nothing (a toast, a panel) covers a page point of the 3D view, then returns it. */
 export async function uncovered<P extends { x: number; y: number }>(
   page: Page,

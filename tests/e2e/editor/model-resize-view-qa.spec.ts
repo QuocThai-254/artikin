@@ -34,6 +34,7 @@ import {
   silhouetteMetrics,
   textureMetrics,
   uncovered,
+  viewShot,
 } from "../helpers/scale-view";
 
 /**
@@ -162,9 +163,9 @@ async function expectDrawnAt(
 ): Promise<void> {
   const point = await editor.projectAnywhere(target);
   const region = await regionAt(editor, point, size);
-  const shown = await editor.screenshotCanvas();
+  const shown = await viewShot(editor);
   await setItemVisible(editor, figure, false);
-  const hidden = await editor.screenshotCanvas();
+  const hidden = await viewShot(editor);
   await setItemVisible(editor, figure, true);
   const change = await comparePixels(editor.page, shown, hidden, { region });
   expect(
@@ -261,7 +262,7 @@ test.describe("Resize an imported model — the view at both ends of the size ra
     );
     expect(close).toBeLessThan(0.36);
     await testInfo.attach("RSZ-15-hand.png", {
-      body: await editor.screenshotCanvas(),
+      body: await viewShot(editor),
       contentType: "image/png",
     });
 
@@ -289,7 +290,7 @@ test.describe("Resize an imported model — the view at both ends of the size ra
     for (const bone of ["head", "chest", "leftToes"] as const)
       await expectJointShown(editor, MODEL, bone, "zoomed out");
     await testInfo.attach("RSZ-15-far.png", {
-      body: await editor.screenshotCanvas(),
+      body: await viewShot(editor),
       contentType: "image/png",
     });
   });
@@ -324,7 +325,7 @@ test.describe("Resize an imported model — the view at both ends of the size ra
     expect(close, "closest orbit distance (m): scaled down with the model").toBeLessThan(0.2);
     expect(close).toBeGreaterThan(0.05);
     await testInfo.attach("RSZ-16-tiny-hand.png", {
-      body: await editor.screenshotCanvas(),
+      body: await viewShot(editor),
       contentType: "image/png",
     });
 
@@ -341,7 +342,7 @@ test.describe("Resize an imported model — the view at both ends of the size ra
       await expectJointShown(editor, MODEL, bone, "scene (e)");
     await expectJointShown(editor, PERSON, "head", "scene (e), the person");
     await testInfo.attach("RSZ-16-far-camera.png", {
-      body: await editor.screenshotCanvas(),
+      body: await viewShot(editor),
       contentType: "image/png",
     });
     // The bulb (about 180 m out) is outside the 200 mm view; RSZ-19 zooms out to it and grabs it.
@@ -373,14 +374,14 @@ test.describe("Resize an imported model — the view at both ends of the size ra
       await openGuestScene(editor, scene);
       await setCastShadow(editor, LIGHT, false);
       await setFloor(editor, false, false);
-      const shown = await editor.screenshotCanvas();
+      const shown = await viewShot(editor);
       await setItemVisible(editor, PERSON, false);
-      const hidden = await editor.screenshotCanvas();
+      const hidden = await viewShot(editor);
       await setItemVisible(editor, PERSON, true);
       await setFloor(editor, true, false);
-      const off = await editor.screenshotCanvas();
+      const off = await viewShot(editor);
       await setCastShadow(editor, LIGHT, true);
-      const on = await editor.screenshotCanvas();
+      const on = await viewShot(editor);
       const metrics = await silhouetteMetrics(page, { shown, hidden, a: on, b: off });
       results.push([label, metrics]);
       testInfo.annotations.push({ type: `shadow, ${label}`, description: summary(metrics) });
@@ -439,9 +440,9 @@ test.describe("Resize an imported model — the view at both ends of the size ra
         32,
       ),
     ];
-    const on = await editor.screenshotCanvas();
+    const on = await viewShot(editor);
     await setCastShadow(editor, LIGHT, false);
-    const off = await editor.screenshotCanvas();
+    const off = await viewShot(editor);
     await testInfo.attach("RSZ-17-titan-shadows-on.png", { body: on, contentType: "image/png" });
     await testInfo.attach("RSZ-17-titan-shadows-off.png", { body: off, contentType: "image/png" });
     for (const [index, region] of regions.entries()) {
@@ -486,14 +487,14 @@ test.describe("Resize an imported model — the view at both ends of the size ra
       }
       await setCastShadow(editor, LIGHT, false);
       await setFloor(editor, false, false);
-      const shown = await editor.screenshotCanvas();
+      const shown = await viewShot(editor);
       await setItemVisible(editor, figure, false);
-      const hidden = await editor.screenshotCanvas();
+      const hidden = await viewShot(editor);
       await setItemVisible(editor, figure, true);
       await setFloor(editor, true, true);
-      const gridOn = await editor.screenshotCanvas();
+      const gridOn = await viewShot(editor);
       await setFloor(editor, true, false);
-      const gridOff = await editor.screenshotCanvas();
+      const gridOff = await viewShot(editor);
       const metrics = await silhouetteMetrics(
         page,
         { shown, hidden, a: gridOn, b: gridOff },
@@ -557,7 +558,7 @@ test.describe("Resize an imported model — the view at both ends of the size ra
       await editor.waitForIdle();
       await turnRing(editor, figure, "leftUpperArm", label);
       await testInfo.attach(`RSZ-19-ring-${figure}.png`, {
-        body: await editor.screenshotCanvas(),
+        body: await viewShot(editor),
         contentType: "image/png",
       });
 
@@ -573,7 +574,7 @@ test.describe("Resize an imported model — the view at both ends of the size ra
         true,
       );
       await testInfo.attach(`RSZ-19-ik-${figure}.png`, {
-        body: await editor.screenshotCanvas(),
+        body: await viewShot(editor),
         contentType: "image/png",
       });
       const handle = await editor.projectAnywhere(target);
@@ -670,7 +671,7 @@ test.describe("Resize an imported model — the view at both ends of the size ra
     await frame(editor, PERSON);
     await expectWhole(editor, PERSON, "F on the person", 0.4);
     await testInfo.attach("RSZ-21-person.png", {
-      body: await editor.screenshotCanvas(),
+      body: await viewShot(editor),
       contentType: "image/png",
     });
 
@@ -734,7 +735,7 @@ test.describe("Resize an imported model — the view at both ends of the size ra
     const drawnShare = async (size: number) => {
       const point = await editor.projectAnywhere({ kind: "world", position: chest });
       const region = await regionAt(editor, point, size);
-      return (await imageStats(page, await editor.screenshotCanvas(), region)).nonBackgroundRatio;
+      return (await imageStats(page, await viewShot(editor), region)).nonBackgroundRatio;
     };
     await setFloor(editor, false, false);
     expect(
@@ -748,9 +749,9 @@ test.describe("Resize an imported model — the view at both ends of the size ra
       await editor.projectAnywhere({ kind: "world", position: chest }),
       40,
     );
-    const on = await editor.screenshotCanvas();
+    const on = await viewShot(editor);
     await setCastShadow(editor, LIGHT, false);
-    const off = await editor.screenshotCanvas();
+    const off = await viewShot(editor);
     await setCastShadow(editor, LIGHT, true);
     await testInfo.attach("RSZ-22-statue-shadows-on.png", { body: on, contentType: "image/png" });
     const texture = await textureMetrics(page, on, off, chestRegion);
@@ -776,7 +777,7 @@ test.describe("Resize an imported model — the view at both ends of the size ra
       true,
     );
     await testInfo.attach("RSZ-22-statue-handle.png", {
-      body: await editor.screenshotCanvas(),
+      body: await viewShot(editor),
       contentType: "image/png",
     });
 

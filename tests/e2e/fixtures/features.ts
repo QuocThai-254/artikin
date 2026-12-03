@@ -84,11 +84,11 @@ export const FEATURES = {
     task: "Resize imported models: scene v3 figure modelHeight, Body model Height field, uniform root scale (S8, ADR-075)",
   },
   scaleHandle: {
-    built: false,
+    built: true,
     task: "Viewport scale handle for static models (S8, ADR-075) with S2's scene scaling (camera limits for 60 m objects)",
   },
   sceneScale: {
-    built: false,
+    built: true,
     task: "Scene scale: clip planes, orbit and framing, floor and grid, bulbs and shadows follow 0.3–60 m objects (S2, ADR-075, ARCHITECTURE §9.14)",
   },
 } as const satisfies Record<string, { built: boolean; task: string }>;
