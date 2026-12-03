@@ -673,8 +673,8 @@ panel (up to 8 per scene). Its properties have:
   the same height.
 
 With **Move figure** (`M`), drag the model to slide it on the floor, hold `Shift` to raise or lower
-it, and drag the orange ring on the floor to turn it (`Ctrl` snaps to 15°). A click selects it with
-any tool.
+it, drag the orange ring on the floor to turn it (`Ctrl` snaps to 15°), and drag the diamond above
+it to resize it (see "Resize a model in the viewport"). A click selects it with any tool.
 
 The file is kept like any imported model: in this browser and, with the copy ticked, in your
 account. **Saved models** offers **Add** to place it again. Where the file is missing, a box with the
@@ -735,6 +735,11 @@ The whole model scales evenly with its feet on the floor, between 0.3 m and 60 m
 **Height** slider under **Body model**. One drag is one undo step, and `Esc` during the drag puts the
 size back. While the figure's pose is locked the handle turns grey, and dragging it only shows "Pose
 locked — unlock to edit".
+
+A selected static model gets the same handle above it. It changes the model's **Size**, about its
+base, exactly like the **Size** slider in its properties, until its largest side reaches 60 m. `F`
+doesn't frame static models: zoom out with the mouse wheel when a big one leaves the view. A locked
+static model's handle turns grey too and says "This model is locked — unlock it to edit".
 
 ### When an imported model is missing
 
