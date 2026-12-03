@@ -311,6 +311,33 @@ describe("editor store", () => {
     expect(s().scene.mannequins[0].modelHeight).toBe(24);
   });
 
+  it("refuses to undo or redo a locked figure's model swap, like its body preset (ADR-075)", () => {
+    const { s, figId } = setup();
+    const first = { source: "local", id: "ab".repeat(32), name: "first.vrm", format: "vrm" } as const;
+    const second = { ...first, id: "cd".repeat(32), name: "second.vrm" };
+    const figure = () => s().scene.mannequins[0];
+    s().setMannequinModel(figId, first);
+    s().setFigureModelHeight(figId, 12);
+    s().setMannequinModel(figId, second); // Replace… keeps the height
+    expect(figure()).toMatchObject({ model: second, modelHeight: 12 });
+
+    const holds = (lock: () => void, unlock: () => void, step: () => void, expected: object) => {
+      lock();
+      step();
+      expect(figure()).toMatchObject(expected);
+      expect(s().notice).toMatchObject({ message: expect.stringMatching(/Unlock to (undo|redo)/), group: "lock" });
+      unlock();
+    };
+    const poseLock = [() => s().setLock({ pose: true }), () => s().setLock({ pose: false })] as const;
+    const figureLock = [() => s().setMannequinLocked(figId, true), () => s().setMannequinLocked(figId, false)] as const;
+    for (const [lock, unlock] of [poseLock, figureLock]) holds(lock, unlock, () => s().undo(), { model: second, modelHeight: 12 });
+    s().undo();
+    expect(figure()).toMatchObject({ model: first, modelHeight: 12 });
+    for (const [lock, unlock] of [poseLock, figureLock]) holds(lock, unlock, () => s().redo(), { model: first, modelHeight: 12 });
+    s().redo();
+    expect(figure()).toMatchObject({ model: second, modelHeight: 12 });
+  });
+
   it("enforces the 8-figure and 4-light limits", () => {
     const { s } = setup();
     for (let i = 0; i < 10; i++) s().addMannequin();
