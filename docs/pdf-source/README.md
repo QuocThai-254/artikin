@@ -1,6 +1,6 @@
 # PDF sources: `docs/Artikin-Kien-truc.pdf`
 
-`docs/Artikin-Kien-truc.pdf` is the owner's architecture explainer in Vietnamese (42 pages, 24 figures). It covers the components, the request flow, the 3D editor, imported models, static models and their private copies in the account, the AI assistant and its guardrails, hosting, where data lives and how it is checked. The owner asked for it in Vietnamese; everything else in the project stays English. The owner's standing request is to update the PDF whenever the architecture changes.
+`docs/Artikin-Kien-truc.pdf` is the owner's architecture explainer in Vietnamese (43 pages, 25 figures). It covers the components, the request flow, the 3D editor, imported models, static models and their private copies in the account, resizing imported models, the AI assistant and its guardrails, hosting, where data lives and how it is checked. The owner asked for it in Vietnamese; everything else in the project stays English. The owner's standing request is to update the PDF whenever the architecture changes.
 
 ## Layout
 
@@ -24,22 +24,23 @@ The other figures are the files in `docs/diagrams/` and `docs/screenshots/`, use
 | 6 Faces of the 9 body presets | `../screenshots/faces/faces-three-quarter.png` | screenshot |
 | 7 Model import | `../diagrams/09-model-import.png` | diagram 09 |
 | 8 A static model in the scene | `../screenshots/model-import/12-static-model-placed.png` | screenshot |
-| 9 Saving and reusing My presets | `figures/h14-my-presets.png` | `figures/h14-my-presets.mmd` |
-| 10 Mine tab and "Save as my preset" | `../screenshots/presets/my-presets-panel.png`, `../screenshots/presets/my-presets-save-dialog.png` | screenshots |
-| 11 One assistant turn | `../diagrams/10-ai-assistant.png` | diagram 10 |
-| 12 Assistant panel: notice, guide answer, photo → pose | `figures/assistant-consent.png`, `figures/assistant-guide.png`, `figures/assistant-pose.png` | crops of `../screenshots/assistant/` (mock provider) |
-| 13 "Use your own Gemini key" dialog | `figures/assistant-own-key.png` | crop of `../screenshots/assistant/own-key-dialog.png` |
-| 14 AI architecture (router + agents) | `figures/h17-ai-pattern.png` | `figures/h17-ai-pattern.mmd` |
-| 15 Guardrail layers | `figures/h18-guardrails.png` | `figures/h18-guardrails.mmd` |
-| 16 How one message is processed in code (the owner's flowchart) | `figures/h19-message-routing.png` | `figures/h19-message-routing.mmd` |
-| 17 Fixed refusals in English and Vietnamese | `figures/assistant-refusal.png` | crop of `../screenshots/assistant/refusal.png` |
-| 18 Sign-in and session checks | `../diagrams/06-sign-in-flow.png` | diagram 06 |
-| 19 Autosave and conflicts | `../diagrams/11-cloud-autosave.png` | diagram 11 |
-| 20 Build and deploy | `../diagrams/12-deployment.png` | diagram 12 |
-| 21 Where data lives | `figures/h10-data-map.png` | `figures/h10-data-map.mmd` |
-| 22 Data model | `../diagrams/04-data-model.png` | diagram 04 |
-| 23 Standalone tables | `../diagrams/05-standalone-tables.png` | diagram 05 |
-| 24 Validation layers (saving a workspace) | `figures/h13-validation-layers.png` | `figures/h13-validation-layers.mmd` |
+| 9 Resizing an imported model: Height in Body model and the scale handle | `../screenshots/model-import/14-figure-resized.png` | screenshot |
+| 10 Saving and reusing My presets | `figures/h14-my-presets.png` | `figures/h14-my-presets.mmd` |
+| 11 Mine tab and "Save as my preset" | `../screenshots/presets/my-presets-panel.png`, `../screenshots/presets/my-presets-save-dialog.png` | screenshots |
+| 12 One assistant turn | `../diagrams/10-ai-assistant.png` | diagram 10 |
+| 13 Assistant panel: notice, guide answer, photo → pose | `figures/assistant-consent.png`, `figures/assistant-guide.png`, `figures/assistant-pose.png` | crops of `../screenshots/assistant/` (mock provider) |
+| 14 "Use your own Gemini key" dialog | `figures/assistant-own-key.png` | crop of `../screenshots/assistant/own-key-dialog.png` |
+| 15 AI architecture (router + agents) | `figures/h17-ai-pattern.png` | `figures/h17-ai-pattern.mmd` |
+| 16 Guardrail layers | `figures/h18-guardrails.png` | `figures/h18-guardrails.mmd` |
+| 17 How one message is processed in code (the owner's flowchart) | `figures/h19-message-routing.png` | `figures/h19-message-routing.mmd` |
+| 18 Fixed refusals in English and Vietnamese | `figures/assistant-refusal.png` | crop of `../screenshots/assistant/refusal.png` |
+| 19 Sign-in and session checks | `../diagrams/06-sign-in-flow.png` | diagram 06 |
+| 20 Autosave and conflicts | `../diagrams/11-cloud-autosave.png` | diagram 11 |
+| 21 Build and deploy | `../diagrams/12-deployment.png` | diagram 12 |
+| 22 Where data lives | `figures/h10-data-map.png` | `figures/h10-data-map.mmd` |
+| 23 Data model | `../diagrams/04-data-model.png` | diagram 04 |
+| 24 Standalone tables | `../diagrams/05-standalone-tables.png` | diagram 05 |
+| 25 Validation layers (saving a workspace) | `figures/h13-validation-layers.png` | `figures/h13-validation-layers.mmd` |
 
 The cover image is `../screenshots/landing/01-desktop.png`.
 
