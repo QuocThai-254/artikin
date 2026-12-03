@@ -36,6 +36,12 @@ function renderUi() {
 }
 
 beforeEach(() => {
+  // The Radix slider (model height) measures its thumb; jsdom has no ResizeObserver.
+  globalThis.ResizeObserver ??= class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  };
   store = createEditorStore();
   setModelLibrary(createMemoryModelLibrary());
 });
@@ -155,6 +161,48 @@ describe("model import UI", () => {
     );
     expect(screen.getByTestId("figure-model-import")).toBeDisabled();
     expect(screen.getByTestId("local-models-open")).toBeDisabled();
+  });
+
+  it("resizes an imported model by its height, and resets it to the file's height (ADR-075)", async () => {
+    const user = userEvent.setup();
+    const ref = {
+      source: "local" as const,
+      id: "e".repeat(64),
+      name: "figure.vrm",
+      format: "vrm" as const,
+    };
+    act(() => store.getState().setMannequinModel("fig_1", ref, { proportions: { height: 1.6 } }));
+    const { rerender } = render(
+      <EditorStoreProvider value={store}>
+        <FigureModelSection mannequinId="fig_1" editable />
+      </EditorStoreProvider>,
+    );
+    const input = screen.getByTestId("figure-model-height-input");
+    expect(input).toHaveValue("1.6");
+    expect(screen.getByTestId("figure-model-height-reset")).toBeDisabled();
+    expect(screen.getByRole("slider", { name: /Height/ })).toHaveAttribute(
+      "aria-valuetext",
+      "1.60 m",
+    );
+
+    await user.clear(input);
+    await user.type(input, "24.5{Enter}");
+    expect(store.getState().scene.mannequins[0]?.modelHeight).toBe(24.5);
+    expect(screen.getByRole("slider", { name: /Height/ })).toHaveAttribute(
+      "aria-valuetext",
+      "24.50 m",
+    );
+
+    await user.click(screen.getByTestId("figure-model-height-reset"));
+    expect(store.getState().scene.mannequins[0]).not.toHaveProperty("modelHeight");
+    expect(screen.getByTestId("figure-model-height-input")).toHaveValue("1.6");
+
+    rerender(
+      <EditorStoreProvider value={store}>
+        <FigureModelSection mannequinId="fig_1" editable={false} />
+      </EditorStoreProvider>,
+    );
+    expect(screen.getByTestId("figure-model-height-input")).toBeDisabled();
   });
 });
 

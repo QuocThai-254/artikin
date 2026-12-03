@@ -18,6 +18,7 @@ import {
 } from "@/lib/mannequin/mesh/three-rig";
 import type { MaterialStyle } from "@/lib/mannequin/presets/types";
 import { isPosableBone } from "@/lib/mannequin/rom";
+import { figureScaleFactorFor } from "@/lib/model-import/figure-model";
 import { createImportedRig, isImportedRig, useImportedModelAsset } from "../model-import/scene";
 import { useEditor, useEditorStore } from "../store/context";
 import type { EditorState } from "../store/editor-store";
@@ -57,6 +58,8 @@ export function Mannequin({ id }: { id: string }) {
     [style],
   );
   const importedRig = useMemo(() => (asset ? createImportedRig(asset, id) : null), [asset, id]);
+  // The unscaled model the rig is built from: a figure's model height scales it as a whole (ADR-075).
+  const rigModel = importedRig && asset ? asset.figureModel : model;
   const rig = useMemo<MannequinRig>(() => {
     // An imported model keeps its own look: preset, proportions and material don't rebuild it.
     if (importedRig) return importedRig;
@@ -82,6 +85,7 @@ export function Mannequin({ id }: { id: string }) {
     registry.set(id, rig);
     let lastPose: unknown = null;
     let lastTransform: unknown = null;
+    let lastScale = rig.root.scale.x;
     const apply = (state: EditorState) => {
       const m = state.scene.mannequins.find((x) => x.id === id);
       if (!m) return;
@@ -98,6 +102,13 @@ export function Mannequin({ id }: { id: string }) {
         lastTransform = m.transform;
         changed = true;
       }
+      // A resized imported model, or the mannequin standing in for it: one factor on the whole rig.
+      const scale = figureScaleFactorFor(m, rigModel);
+      if (scale !== lastScale) {
+        rig.root.scale.setScalar(scale);
+        lastScale = scale;
+        changed = true;
+      }
       if (changed) {
         rig.root.updateMatrixWorld(true);
         // Imported model: retarget its own skeleton from the proxy bones just posed.
@@ -112,7 +123,7 @@ export function Mannequin({ id }: { id: string }) {
       unsub();
       registry.delete(id, rig);
     };
-  }, [store, rig, id, registry, invalidate]);
+  }, [store, rig, rigModel, id, registry, invalidate]);
 
   // Selection / hover highlight through shader uniforms.
   useLayoutEffect(() => {

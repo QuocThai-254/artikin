@@ -1,11 +1,20 @@
 "use client";
 
+import { useSyncExternalStore } from "react";
 import { Box, CloudDownload, CloudUpload, FolderOpen, RotateCcw, Upload, X } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import {
+  figureBaseHeight,
+  figureHeight,
+  getImportedFigureModelsVersion,
+  subscribeImportedFigureModels,
+} from "@/lib/model-import/figure-model";
+import { SCENE_BOUNDS } from "@/lib/scene";
 import { useEditor, useEditorStore } from "../store/context";
-import { SectionTitle } from "../components/fields";
+import { NumberField, SectionTitle } from "../components/fields";
+import { LabeledSlider } from "../components/labeled-slider";
 import { applyModelToFigure } from "./apply-model";
 import { isCloudEnabled, keepModelInAccount, useCloudLibrary } from "./cloud-state";
 import { useModelStatus } from "./model-status";
@@ -199,6 +208,7 @@ export function FigureModelSection({
               A private copy is in your account, so this model opens on your other devices.
             </p>
           )}
+          <FigureModelHeight mannequinId={mannequinId} editable={editable} />
           <div className="flex flex-wrap gap-1.5">
             <Button
               variant="outline"
@@ -252,5 +262,69 @@ export function FigureModelSection({
         </>
       )}
     </section>
+  );
+}
+
+/**
+ * Height the figure shows its imported model at (ADR-075): one uniform factor, so the proportions,
+ * the pose and the joints all scale together. Logarithmic, so 30 cm and 60 m are both easy to reach.
+ */
+function FigureModelHeight({ mannequinId, editable }: { mannequinId: string; editable: boolean }) {
+  const store = useEditorStore();
+  const figure = useEditor((s) => s.scene.mannequins.find((m) => m.id === mannequinId));
+  // The file's own height replaces the mannequin's once the model is loaded on this device.
+  useSyncExternalStore(
+    subscribeImportedFigureModels,
+    getImportedFigureModelsVersion,
+    getImportedFigureModelsVersion,
+  );
+  if (!figure?.model) return null;
+  const s = () => store.getState();
+  const height = figureHeight(figure);
+  const { min, max } = SCENE_BOUNDS.figureModelHeight;
+  const resize = (meters: number | null) => s().setFigureModelHeight(mannequinId, meters);
+  const resized = figure.modelHeight !== undefined;
+
+  return (
+    <div data-testid="figure-model-height" className="flex flex-col gap-2">
+      <LabeledSlider
+        label={`Height · ${height.toFixed(2)} m`}
+        value={Math.log(height)}
+        min={Math.log(min)}
+        max={Math.log(max)}
+        step={0.001}
+        format={(v) => `${Math.exp(v).toFixed(2)} m`}
+        withInput={false}
+        disabled={!editable}
+        onChange={(v) => resize(Math.exp(v))}
+        onGestureStart={() => s().beginGesture()}
+        onGestureEnd={() => s().endGesture()}
+        sliderTestId="figure-model-height-slider"
+      />
+      <div className="flex items-end gap-1.5">
+        <NumberField
+          label="Height"
+          suffix="m"
+          digits={2}
+          value={height}
+          testId="figure-model-height-input"
+          disabled={!editable}
+          onCommit={resize}
+        />
+        <Button
+          variant="ghost"
+          size="sm"
+          data-testid="figure-model-height-reset"
+          disabled={!editable || !resized}
+          title={`The file's own height: ${figureBaseHeight(figure).toFixed(2)} m`}
+          onClick={() => resize(null)}
+        >
+          <RotateCcw /> Reset to file height
+        </Button>
+      </div>
+      <p className="text-[11px] text-muted-foreground">
+        Resizes the whole model evenly: its proportions and pose stay the same.
+      </p>
+    </div>
   );
 }

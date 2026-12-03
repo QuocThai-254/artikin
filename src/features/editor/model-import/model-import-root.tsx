@@ -4,7 +4,7 @@ import { useEffect, useRef } from "react";
 import { toast } from "sonner";
 
 import { useAuthHintState } from "@/components/auth-switch";
-import { useEditor } from "../store/context";
+import { useEditor, useEditorStore } from "../store/context";
 import { cloudLibrary, ensureCloudLibrary, isCloudEnabled, resetCloudLibrary } from "./cloud-state";
 import { LocalModelsDialog } from "./local-models-dialog";
 import { ModelImportDialog } from "./model-import-dialog";
@@ -33,6 +33,7 @@ export function ModelImportRoot() {
   });
   const notified = useRef(new Set<string>());
   const authHint = useAuthHintState();
+  const store = useEditorStore();
 
   useEffect(() => {
     // Signing out (here or in another tab) forgets the account's models; no requests for guests.
@@ -125,13 +126,13 @@ export function ModelImportRoot() {
     let off: (() => void) | undefined;
     let cancelled = false;
     void import("./test-hook").then((m) => {
-      if (!cancelled) off = m.installModelImportTestHook();
+      if (!cancelled) off = m.installModelImportTestHook(store);
     });
     return () => {
       cancelled = true;
       off?.();
     };
-  }, []);
+  }, [store]);
 
   return (
     <>
