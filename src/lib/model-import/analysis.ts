@@ -26,6 +26,7 @@ import {
   type BodyDims,
   type BodyProportions,
   DEFAULT_PROPORTIONS,
+  PROPORTION_PARAMS,
   type ProportionKey,
   type SkeletonLayout,
   clampProportion,
@@ -207,6 +208,36 @@ function chooseUnitScale(rawHeight: number): number {
     if (h >= MIN_HEIGHT && h <= MAX_HEIGHT) return factor;
   }
   return rawHeight > 1e-6 ? FALLBACK_HEIGHT / rawHeight : 1;
+}
+
+const LEG_LENGTH_RANGE = PROPORTION_PARAMS.find((param) => param.key === "legLength") ?? {
+  min: 0.85,
+  max: 1.25,
+};
+
+/**
+ * Leg length of the mannequin standing in for a model on a device without its file: the value that
+ * puts its hips joint as high above the floor, for its height, as the model's in the neutral pose
+ * (`hipsRatio` = hips height ÷ height). Measured at the thigh joints instead, the stand-in's hips sit
+ * about 2.5 % of the height higher than on common rigs — its skeleton puts the hips further above
+ * the thighs —, so drawn at the model's hips position it sinks into the floor, by more on a resized
+ * model (ADR-075). Clamped to the slider's range.
+ */
+function standInLegLength(proportions: ProportionOverrides, hipsRatio: number): number {
+  const body = resolveProportions(DEFAULT_PROPORTIONS, proportions);
+  const target = hipsRatio * body.height;
+  const hipsAt = (legLength: number) => computeSkeleton({ ...body, legLength }).rootHeight;
+  let low = LEG_LENGTH_RANGE.min;
+  let high = LEG_LENGTH_RANGE.max;
+  if (hipsAt(low) >= target) return low;
+  if (hipsAt(high) <= target) return high;
+  // The hips rise with the leg length (until the torso's minimum stops them): bisect.
+  for (let i = 0; i < 40; i++) {
+    const mid = (low + high) / 2;
+    if (hipsAt(mid) < target) low = mid;
+    else high = mid;
+  }
+  return (low + high) / 2;
 }
 
 // ── Analysis ─────────────────────────────────────────────────────────────────────────────────
@@ -616,7 +647,6 @@ export function analyzeRig(source: Readonly<RigSource>, options: { key: string }
   const measured: Partial<Record<ProportionKey, number>> = {
     height,
     headSize: headHeight / height,
-    legLength: (avg(joint.leftUpperLeg[1], joint.rightUpperLeg[1]) - floor) / (0.51 * height),
     armLength: avg(lengths.leftUpperArm + lengths.leftLowerArm, lengths.rightUpperArm + lengths.rightLowerArm) / (0.32 * height),
     shoulderWidth: avg(Math.abs(joint.leftUpperArm[0] - root[0]), Math.abs(joint.rightUpperArm[0] - root[0])) / (0.098 * height),
     hipWidth: (avg(Math.abs(joint.leftUpperLeg[0] - root[0]), Math.abs(joint.rightUpperLeg[0] - root[0])) / (0.052 * height) - 0.7) / 0.3,
@@ -630,6 +660,9 @@ export function analyzeRig(source: Readonly<RigSource>, options: { key: string }
   for (const [key, value] of Object.entries(measured) as [ProportionKey, number][]) {
     if (Number.isFinite(value)) proportions[key] = Math.round(clampProportion(key, value) * 1000) / 1000;
   }
+  // Last: it depends on the height, head and neck above.
+  const legLength = standInLegLength(proportions, -floorY / height);
+  if (Number.isFinite(legLength)) proportions.legLength = Math.round(clampProportion("legLength", legLength) * 1000) / 1000;
   const bodyProportions: BodyProportions = { ...resolveProportions(DEFAULT_PROPORTIONS, proportions), height };
 
   // ── Retargeting plan ─────────────────────────────────────────────────────────────────────

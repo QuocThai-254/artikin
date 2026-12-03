@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
 
 import { HUMAN_BONE_NAMES, POSABLE_BONE_NAMES, type HumanBoneName } from "@/lib/mannequin/bones";
-import { groundedHipsHeight } from "@/lib/mannequin/figure-model";
+import { getFigureModel, groundedHipsHeight } from "@/lib/mannequin/figure-model";
 import { forwardKinematics, rootTransformOf, type RootTransform } from "@/lib/mannequin/kinematics";
-import type { Pose } from "@/lib/mannequin/pose-math";
+import { type Pose, applyPosePresetToPose } from "@/lib/mannequin/pose-math";
+import { POSE_PRESETS } from "@/lib/mannequin/presets/pose";
 import { PROPORTION_PARAM_BY_KEY } from "@/lib/mannequin/proportions";
 import { type Quat, type Vec3, vecLength, vecSub } from "@/lib/mannequin/quat";
 import { getBoneRom } from "@/lib/mannequin/rom";
@@ -154,6 +155,20 @@ describe("analyzeRig + retargetLocalRotations", () => {
     expect(model.geometry.vertexCount).toBeGreaterThan(200);
     expect(analysis.colliders.map((c) => c.bone)).toEqual(expect.arrayContaining(["head", "chest", "leftLowerArm", "rightUpperLeg", "leftIndexDistal"]));
     expect(analysis.colliders.every((c) => c.radius > 0)).toBe(true);
+  });
+
+  it("gives the mannequin standing in for the model its hips height, so a resized stand-in stays on the floor (ADR-075)", () => {
+    const relaxed = applyPosePresetToPose({}, POSE_PRESETS.find((p) => p.id === "relaxed-stand") ?? POSE_PRESETS[0]);
+    for (const options of [{ flavor: "vrm1" }, { flavor: "mixamo", pose: "A", height: 1.8 }, { flavor: "vrm1", height: 1.45, neck: false }] as HumanoidFixtureOptions[]) {
+      const analysis = analyzeRig(fixtureRigSource(createHumanoidFixture(options)), { key: "test" });
+      const standIn = getFigureModel("classic-wooden", analysis.proportions);
+      const label = JSON.stringify(options);
+      // Measured at the thighs, the stand-in's hips stood 2.5 % of the height higher (sinking it).
+      for (const pose of [{}, relaxed]) {
+        const gap = groundedHipsHeight(standIn, pose, [0, 0, 0]) - groundedHipsHeight(analysis.figureModel, pose, [0, 0, 0]);
+        expect(Math.abs(gap) / analysis.height, label).toBeLessThan(0.002);
+      }
+    }
   });
 
   it("reports missing optional bones and fixes centimetre units", () => {

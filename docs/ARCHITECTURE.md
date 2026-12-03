@@ -1573,7 +1573,14 @@ inference: what names can't tell is left to a later manual-mapping step.
   sample distances), bone-local.
 - *Derived proportions* (height, head size, leg/arm length, shoulder/hip width, hand/foot size, neck
   length; clamped to the slider ranges) are merged into the figure's `proportions` when the model is
-  assigned, so a device without the file shows a mannequin of roughly the model's size.
+  assigned, so a device without the file shows a mannequin of roughly the model's size. The leg
+  length is solved so that the mannequin's hips joint stands as high, for its height, as the model's
+  in the neutral pose (`standInLegLength`; measured at the thigh joints it stood about 2.5 % of the
+  height higher, since the mannequin puts its hips further above the thighs, and drawn at the model's
+  hips position it sank into the floor — by 1.5 m at 60 m once resized, S6's finding on ADR-075).
+  Standing poses now differ by at most 0.2 % of the height; deep crouches, kneeling and sitting by
+  up to 1.7 % (the mannequin has no thigh/shin split to match). Figures given their model before
+  this change keep their old proportions until it is assigned again (*Replace…* or Saved models).
 - *Retargeting plan* (`retarget.ts`): per driven node `{ driver, N, R0, parent, parentOffset }`;
   node rotation (root space) = (A_driver · A0_driver⁻¹) · N · R0, converted to the local rotation under
   the nearest driven ancestor; undriven nodes (hair, twist bones, `upperChest`, eyes) keep their rest
@@ -1669,7 +1676,7 @@ stay the same"). The wooden mannequin keeps its 0.8–2.2 m height through its p
 | Renderer | `scene/mannequin.tsx` (S2's, cross-edit) | The same factor on the rig's root (`root.scale`), for the imported rig and for the mannequin standing in; the pick proxy, the outline and the bounds live under the root, so picking and culling follow |
 | Store | `store/editor-store.ts` (S2's, cross-edit) | `setFigureModelHeight(id, height \| null)`: figures showing a model only; held by the pose lock and the figure's own lock (`guardPose`); clamped to 0.3–60 m and rounded to the millimetre; keeps the floor clearance (`keepClearance`); one undo step per change, a drag one step through `beginGesture` → the action on every move → `endGesture` (or `cancelGesture`). *Use mannequin* (`setMannequinModel(id, null)`) clears it; *Replace…* and Duplicate keep it; My presets never save it (they keep body, material and pose) |
 | UI | `figure-model-section.tsx` | Body model → **Height**: a logarithmic slider (0.3–60 m), a number field and *Reset to file height* (its tooltip names the file's height); disabled while the figure can't be edited. The slider is one undo step per drag. In the viewport, the Move tool's scale handle drives the same action (S2, §9.5; E2E `model-scale-handle.spec.ts` SCL-01/02) |
-| Persistence | §8, §11, §12 | Saved with the figure (scene v3). A device without the file draws the mannequin standing in at that height (its own height is the model's measured height, kept in the figure's proportions at assignment). A v2 page can't drop the height from a cloud workspace (§12) |
+| Persistence | §8, §11, §12 | Saved with the figure (scene v3). A device without the file draws the mannequin standing in at that height (its own height is the model's measured height, kept in the figure's proportions at assignment, and its leg length puts its hips at the model's hips height, so it stands on the floor: within 0.2 % of the height when standing, see "Derived proportions"). A v2 page can't drop the height from a cloud workspace (§12) |
 
 Tests: `figure-scale.test.ts`, `store/figure-model-height.test.ts`, the v3 block of `scene.test.ts`,
 the ADR-075 cases of `workspaces.test.ts`, the height case of `model-import-ui.test.tsx`; E2E
