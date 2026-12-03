@@ -6,6 +6,7 @@ import {
   RESIZE_IDS,
   RESIZE_MODEL,
   RESIZE_SCENES,
+  RESIZE_STATUE,
   cameraAt,
   keyLight,
   modelFigure,
@@ -16,8 +17,13 @@ import { expect, test } from "../fixtures/test";
 import type { ProjectTarget } from "../helpers/artikin";
 import { cameraGeometry, expectWithinRom, type Vec3 } from "../helpers/doc";
 import type { EditorPage } from "../helpers/editor";
-import { comparePixels } from "../helpers/pixels";
-import { figureSize, openGuestScene, reimportFigureModel } from "../helpers/resize";
+import { comparePixels, imageStats } from "../helpers/pixels";
+import {
+  figureSize,
+  openGuestScene,
+  reimportFigureModel,
+  reimportStaticModel,
+} from "../helpers/resize";
 import {
   type SilhouetteMetrics,
   insideCanvas,
@@ -27,18 +33,21 @@ import {
   setItemVisible,
   silhouetteMetrics,
   textureMetrics,
+  uncovered,
 } from "../helpers/scale-view";
 
 /**
  * Resizing imported models — what the view does at both ends of the size range (ADR-075, ARCHITECTURE
  * §9.14, TEST_PLAN §4.29): the owner poses 60 m models and puts 1.7 m people next to them, so clip
  * planes, framing, the floor grid, shadows, gizmo rings, IK handles and bulbs must work for both in
- * one scene, and for 0.3 m models next to a person. Generated humanoids only; localhost only.
+ * one scene, and for 0.3 m models next to a person, and for a 60 m static model. Generated humanoids
+ * only; localhost only.
  */
 
 const MODEL = RESIZE_IDS.model;
 const PERSON = RESIZE_IDS.person;
 const LIGHT = RESIZE_IDS.light;
+const STATUE = RESIZE_IDS.statue;
 
 type Camera = SceneInput["camera"];
 
@@ -688,5 +697,143 @@ test.describe("Resize an imported model — the view at both ends of the size ra
     const stopped = await editor.projectAnywhere(marker);
     await page.waitForTimeout(800);
     expect(await editor.projectAnywhere(marker), "no movement once stopped").toEqual(stopped);
+  });
+
+  test("RSZ-22 the 60 m static model is drawn whole up close and from 800 m, without acne, can be picked with its handle in view, and the person's hand beside it stays drawn up close @p1", async ({
+    page,
+    editor,
+  }, testInfo) => {
+    test.setTimeout(300_000);
+    // Scene (d) from 170 m: the whole statue in view (F and the view presets frame figures only).
+    await openGuestScene(editor, {
+      ...RESIZE_SCENES.staticTitan(),
+      camera: cameraAt([0, 28, 0], [0.45, 0.2, 0.87], 170),
+    });
+    await reimportStaticModel(editor, STATUE, RESIZE_STATUE);
+    await editor.shortcut("Escape");
+    await expect.poll(() => editor.getSelection()).toEqual({ kind: "none" });
+    const statue = (await editor.getDocument()).props.find((p) => p.id === STATUE);
+    expect(statue, STATUE).toBeDefined();
+    const scale = statue?.transform.scale ?? 0;
+    const [width = 0, height = 0] = statue?.size ?? [];
+    expect(Math.max(width, height) * scale, "largest side (m)").toBeCloseTo(60, 1);
+    const tall = height * scale;
+    const span = width * scale;
+    for (const [name, position] of [
+      ["top", [0, tall, 0]],
+      ["base", [0, 0, 0]],
+      ["left hand", [span / 2, tall * 0.8, 0]],
+      ["right hand", [-span / 2, tall * 0.8, 0]],
+    ] as const) {
+      const spot = await insideCanvas(editor, { kind: "world", position: [...position] });
+      expect(spot.inside, `the statue's ${name} at ${spot.where}`).toBe(true);
+    }
+
+    // Drawn: with the floor and grid off, its chest covers a square of the view (not clipped).
+    const chest: Vec3 = [0, tall * 0.68, 0];
+    const drawnShare = async (size: number) => {
+      const point = await editor.projectAnywhere({ kind: "world", position: chest });
+      const region = await regionAt(editor, point, size);
+      return (await imageStats(page, await editor.screenshotCanvas(), region)).nonBackgroundRatio;
+    };
+    await setFloor(editor, false, false);
+    expect(
+      await drawnShare(16),
+      "from 170 m: share of a 16 px square on the chest drawn",
+    ).toBeGreaterThan(0.9);
+
+    // No acne: its lit chest with shadows on and off.
+    const chestRegion = await regionAt(
+      editor,
+      await editor.projectAnywhere({ kind: "world", position: chest }),
+      40,
+    );
+    const on = await editor.screenshotCanvas();
+    await setCastShadow(editor, LIGHT, false);
+    const off = await editor.screenshotCanvas();
+    await setCastShadow(editor, LIGHT, true);
+    await testInfo.attach("RSZ-22-statue-shadows-on.png", { body: on, contentType: "image/png" });
+    const texture = await textureMetrics(page, on, off, chestRegion);
+    testInfo.annotations.push({
+      type: "acne, the 60 m statue's chest",
+      description: `darker ${(texture.darkerRatio * 100).toFixed(1)} %, edges ${(texture.edgesA * 100).toFixed(1)} % on vs ${(texture.edgesB * 100).toFixed(1)} % off`,
+    });
+    expect(texture.darkerRatio, "chest: share darkened by the shadows").toBeLessThan(0.35);
+    expect(texture.edgesA, "chest: sharp steps with shadows on").toBeLessThan(
+      texture.edgesB + 0.08,
+    );
+
+    // Picked by a click on its body; in the Move tool its scale handle is in view.
+    await editor.click(
+      await uncovered(page, await editor.projectAnywhere({ kind: "world", position: chest })),
+    );
+    await expect.poll(() => editor.getSelection()).toEqual({ kind: "prop", propId: STATUE });
+    await editor.shortcut("m");
+    await expect.poll(() => editor.getTool()).toBe("move");
+    await editor.waitForIdle();
+    const handle = await insideCanvas(editor, { kind: "scaleHandle" });
+    expect(handle.inside && handle.visible, `the statue's scale handle at ${handle.where}`).toBe(
+      true,
+    );
+    await testInfo.attach("RSZ-22-statue-handle.png", {
+      body: await editor.screenshotCanvas(),
+      contentType: "image/png",
+    });
+
+    // For the record (ADR-074 v1: static models aren't framed): F with the statue selected, then
+    // the front view, which frames the figures (the person) only.
+    const before = cameraGeometry(await editor.flushCamera());
+    await editor.shortcut("r");
+    await editor.selectInOutliner(STATUE);
+    await editor.shortcut("f");
+    await editor.waitForIdle();
+    const afterF = cameraGeometry(await editor.flushCamera());
+    await editor.shortcut("Escape");
+    await editor.shortcut("1");
+    await editor.waitForIdle();
+    const front = await insideCanvas(editor, { kind: "world", position: chest });
+    testInfo.annotations.push({
+      type: "info: framing a static model (ADR-074 v1)",
+      description: `F with the statue selected: the camera ${Math.abs(afterF.distance - before.distance) < 0.5 ? "stays" : "moves"} (${before.distance.toFixed(1)} → ${afterF.distance.toFixed(1)} m); the front view (key 1): the statue's chest ${front.inside ? "in view" : `out of view, at ${front.where}`}`,
+    });
+
+    // From afar: zoomed out to the camera's reach, the statue is still drawn.
+    await editor.wheel(100, 140);
+    await editor.waitForIdle();
+    const far = cameraGeometry(await editor.flushCamera()).distance;
+    testInfo.annotations.push({ type: "farthest orbit distance (m)", description: far.toFixed(1) });
+    expect(far, "farthest orbit distance (m)").toBeGreaterThan(300);
+    expect(far).toBeLessThanOrEqual(800 + 0.5);
+    expect(
+      (await insideCanvas(editor, { kind: "world", position: chest })).inside,
+      "the chest in view",
+    ).toBe(true);
+    expect(
+      await drawnShare(8),
+      "zoomed out: share of an 8 px square on the chest drawn",
+    ).toBeGreaterThan(0.9);
+
+    // Up close: the person's hand beside the statue (hiding the person keeps the scene's scale).
+    await editor.selectInOutliner(PERSON);
+    await editor.pickBone("leftHand");
+    await editor.shortcut("f");
+    await editor.waitForIdle();
+    await editor.wheel(-100, 60);
+    await editor.waitForIdle();
+    const hand: ProjectTarget = { kind: "joint", mannequinId: PERSON, bone: "leftHand" };
+    expect(
+      (await insideCanvas(editor, hand)).visible,
+      "the hand's joint in front of the near plane",
+    ).toBe(true);
+    await expectDrawnAt(editor, PERSON, hand, "the person's hand up close beside the statue");
+    const close = cameraGeometry(await editor.flushCamera()).distance;
+    testInfo.annotations.push({
+      type: "closest distance to the person's hand (m)",
+      description: close.toFixed(3),
+    });
+    expect(close, "closest orbit distance (m): the person's own").toBeGreaterThanOrEqual(
+      0.3 - 0.01,
+    );
+    expect(close).toBeLessThan(0.36);
   });
 });

@@ -314,6 +314,24 @@ export async function regionAt(
   };
 }
 
+/** Waits until nothing (a toast, a panel) covers a page point of the 3D view, then returns it. */
+export async function uncovered<P extends { x: number; y: number }>(
+  page: Page,
+  point: P,
+): Promise<P> {
+  await expect
+    .poll(
+      () =>
+        page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.tagName === "CANVAS", {
+          x: point.x,
+          y: point.y,
+        }),
+      { message: "the point is on the 3D view", timeout: 15_000 },
+    )
+    .toBe(true);
+  return point;
+}
+
 /** Shows or hides an outliner item (figure, bulb or static model) and waits for the document. */
 export async function setItemVisible(
   editor: EditorPage,
